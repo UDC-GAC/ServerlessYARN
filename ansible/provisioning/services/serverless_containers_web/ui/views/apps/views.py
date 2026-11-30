@@ -78,8 +78,7 @@ def apps_guard_switch(request, structure_name):
 def apps_stop_switch(request, structure_name):
     url = settings.BASE_URL + "/structure/"
     errors = processStopApp(url, structure_name)
-    # TODO: Redirect with errors??
-    return redirect("apps")
+    return redirect_with_errors("apps", errors)
 
 def drop_caches(request):
     drop_host_caches()
