@@ -727,7 +727,13 @@ def start_app_on_containers(url, app, app_containers, app_files):
 
 ## Removes
 @shared_task
-def remove_host_task(full_url, host_name):
+def remove_host_task(url, full_url, host_name, container_list):
+
+    # First, remove all containers from host and wait until they are actually stopped
+    errors = remove_containers(url, container_list, wait=True)
+    if len(errors) > 0:
+        # Do not remove the host if any of its containers could not be removed, so the operation can be retried
+        raise Exception("Error removing containers from host {0}: {1}".format(host_name, str(errors)))
 
     error_message = "Error removing host {0}".format(host_name)
     error, _ = web_request(full_url, "delete", error_message)
@@ -773,6 +779,16 @@ def remove_app_task(url, structure_type_url, app_name, container_list, app_files
 
 @shared_task
 def remove_containers_task(url, container_list):
+    errors = remove_containers(url, container_list)
+    if len(errors) > 0: raise Exception(str(errors))
+
+def remove_containers(url, container_list, wait=False):
+    """
+    Remove the containers from StateDB and stop them on their remote hosts (one stop_container task per container).
+    If 'wait' is set, block until all the stop_container tasks have finished, including their errors in the returned list.
+    Returns a list with the errors found.
+    """
+    errors = []
 
     ## Disable scaler and other scaling services, remove all containers from StateDB and re-enable them
     with scaling_services_disabled():
@@ -780,7 +796,6 @@ def remove_containers_task(url, container_list):
         # Sleep is not needed because orchestrator will do safe updated
         #time.sleep(scaler_polling_freq)
 
-        errors = []
         for container in container_list:
             full_url = url + "container/{0}".format(container['name'])
             error = remove_container_from_db(full_url, container['name'])
@@ -789,17 +804,21 @@ def remove_containers_task(url, container_list):
 
     ## Stop Containers
     # Stop and remove containers
+    stop_tasks = []
     for container in container_list:
-        full_url = url + "container/{0}".format(container['name'])
         bind_path = ""
         #if 'disk_path' in container: bind_path = container['disk_path']
         if 'disk' in container['resources'] and 'path' in container['resources']['disk']: bind_path = container['resources']['disk']['path']
         stop_task = stop_container.delay(container['host'], container['name'], bind_path)
         register_task(stop_task.id,"stop_container_task")
+        stop_tasks.append(stop_task)
 
     # It would be great to execute tasks on a group, but the group task ID is not trackable
 
-    if len(errors) > 0: raise Exception(str(errors))
+    if wait:
+        errors += wait_for_tasks(stop_tasks)
+
+    return errors
 
 @shared_task
 def remove_containers_from_app(url, container_list, app, app_files, remove_dns_entries=True):

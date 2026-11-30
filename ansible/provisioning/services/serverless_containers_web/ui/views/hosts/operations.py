@@ -10,7 +10,6 @@ from ui.views.core.utils import getStructuresValuesLabels, setStructureResources
 from ui.domain.state_db import getLimits
 from ui.domain.structures import compareStructureNames, getHostsNames
 from ui.views.hosts.utils import setAddHostForm, getContainersFromHost, getHostLending
-from ui.views.containers.operations import processRemoveContainers
 
 
 def getHosts(data):
@@ -170,13 +169,8 @@ def processRemoveHosts(request, url, **kwargs):
     structure_type_url = "host"
     for host in kwargs["selected_structures"]:
         container_list = getContainersFromHost(url, host)
-        container_list = ["({0},{1})".format(container, host) for container in container_list]
-
-        # TODO: Remove containers in remove_host_task as done in processRemoveApps to avoid views dependencies
-        processRemoveContainers(url, container_list)
-
         full_url = url + structure_type_url + "/" + host
 
-        task = remove_host_task.delay(full_url, host)
+        task = remove_host_task.delay(url, full_url, host, container_list)
         print("Starting task with id {0}".format(task.id))
         register_task(task.id,"remove_host_task")
