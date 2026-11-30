@@ -6,17 +6,18 @@ scriptDir=$(dirname -- "$(readlink -f -- "$BASH_SOURCE")")
 source ${scriptDir}/set_env.sh
 
 CONFIG_MODULE_PATH="${PROVISION_DIR}/config/modules"
-CONFIG_MODULE_LIST=(
-    01-general.yml \
-    02-hosts.yml \
-    03-services.yml \
-    04-disk.yml \
-    05-power.yml \
-    06-hdfs.yml \
-    07-containers.yml \
-    08-apps.yml \
-    09-plugins.yml \
-)
+## Config modules are discovered from their templates (template.NN-*.yml), which are always present in the repo,
+## so that regular modules (NN-*.yml) that do not exist yet can be created from them
+CONFIG_MODULE_LIST=()
+for template_file in "${CONFIG_MODULE_PATH}"/template.[0-9][0-9]-*.yml; do
+    if [ -f "${template_file}" ]; then
+        CONFIG_MODULE_LIST+=("${template_file##*/template.}") ## e.g., /path/to/template.01-general.yml --> 01-general.yml
+    fi
+done
+if [ ${#CONFIG_MODULE_LIST[@]} -eq 0 ]; then
+    echo "No config module templates found in ${CONFIG_MODULE_PATH}" >&2
+    exit 1
+fi
 
 ## Colors used to print
 LIGHT_CYAN="\e[38;5;81m"

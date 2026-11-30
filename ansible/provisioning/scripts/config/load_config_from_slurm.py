@@ -22,6 +22,24 @@ def getHostList():
 
 SMT_MODES = ["disabled", "enabled", "hybrid"]
 
+# Config modules are any files named 'NN-*.yml' (e.g., 01-general.yml) in the modules directory
+CONFIG_MODULE_PATTERN = re.compile(r"^\d{2}-.*\.yml$")
+
+def get_config_modules(config_modules_dir):
+    """Return a dict {module_filename: module_path} with the config modules found in config_modules_dir"""
+    return {
+        filename: os.path.join(config_modules_dir, filename)
+        for filename in sorted(os.listdir(config_modules_dir))
+        if CONFIG_MODULE_PATTERN.match(filename)
+    }
+
+def get_config_module(config_modules, module_name):
+    """Return the path of a config module given its filename (e.g., 02-hosts.yml)"""
+    try:
+        return config_modules[module_name]
+    except KeyError:
+        raise Exception("Config module {0} not found. Available modules are: {1}".format(module_name, ", ".join(config_modules)))
+
 def getNodesCpus(smt_mode):
 
     if smt_mode not in SMT_MODES:
@@ -97,17 +115,19 @@ def getNodesMemory(server, memory_factor):
 
     return int(allocMem * memory_factor)
 
-def update_config_file(config_file_list, server_ip, hosts, cpus_per_node, effective_smt_mode, memory_per_node, server_as_host=False):
+def update_config_file(config_modules, server_ip, hosts, cpus_per_node, effective_smt_mode, memory_per_node, server_as_host=False):
 
     def update_config_fields(config_file, new_config):
         out = Path(config_file)
-        data = yaml_utils.load(out)
+        data = yaml_utils.load(out) or {}
+
+        # Check all fields before modifying anything, so the file is never partially updated
+        missing_fields = [field for field in new_config if field not in data]
+        if missing_fields:
+            raise Exception("Configuration file {0} does not have the field(s): {1}".format(config_file, ", ".join(missing_fields)))
 
         for field in new_config:
-            try:
-                data[field] = new_config[field]
-            except KeyError:
-                raise Exception("Configuration file {0} does not have the field {1}".format(config_file, field))
+            data[field] = new_config[field]
 
         yaml_utils.dump(data, out)
 
@@ -122,15 +142,13 @@ def update_config_file(config_file_list, server_ip, hosts, cpus_per_node, effect
     yaml_utils.default_flow_style = False
     yaml_utils.preserve_quotes = True
 
-    ### 01-general.yml
-    update_config_fields(config_file_list[0], {
+    update_config_fields(get_config_module(config_modules, "01-general.yml"), {
         'virtual_mode': 'no',
         'container_engine': 'apptainer',
         'cgroups_version': 'v1'
     })
 
-    ### 02-hosts.yml
-    update_config_fields(config_file_list[1], {
+    update_config_fields(get_config_module(config_modules, "02-hosts.yml"), {
         'server_ip': server_ip,
         'cpus_server_node': cpus_server_node,
         'memory_server_node': memory_server_node,
@@ -141,8 +159,7 @@ def update_config_file(config_file_list, server_ip, hosts, cpus_per_node, effect
         'effective_smt_mode': effective_smt_mode
     })
 
-    ### 07-containers.yml
-    update_config_fields(config_file_list[6], {
+    update_config_fields(get_config_module(config_modules, "07-containers.yml"), {
         'number_of_containers_per_node': 0
     })
 
@@ -150,18 +167,11 @@ if __name__ == "__main__":
 
     scriptDir = os.path.realpath(os.path.dirname(__file__))
 
-    # Setup list of config modules
-    config_module_list = [
-        "01-general.yml", "02-hosts.yml", "03-services.yml", "04-disk.yml",
-        "05-power.yml", "06-hdfs.yml", "07-containers.yml", "08-apps.yml",
-        "09-plugins.yml"
-    ]
-    config_file_list = []
-    for module in config_module_list:
-        config_file_list.append("{0}/../../config/modules/{1}".format(scriptDir, module))
+    # Discover config modules
+    config_modules = get_config_modules(os.path.join(scriptDir, "..", "..", "config", "modules"))
 
     # Read host-related parameters
-    with open(config_file_list[1], "r") as f:
+    with open(get_config_module(config_modules, "02-hosts.yml"), "r") as f:
         hosts_config = yaml.load(f, Loader=yaml.FullLoader)
         server_as_host = hosts_config['server_as_host']
         smt_mode = hosts_config['smt_mode']
@@ -173,4 +183,4 @@ if __name__ == "__main__":
     memory_per_node = getNodesMemory(server, memory_factor)
 
     # Update config
-    update_config_file(config_file_list, server_ip, hosts, cpus_per_node, effective_smt_mode, memory_per_node, server_as_host)
+    update_config_file(config_modules, server_ip, hosts, cpus_per_node, effective_smt_mode, memory_per_node, server_as_host)

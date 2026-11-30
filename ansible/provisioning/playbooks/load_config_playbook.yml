@@ -7,35 +7,27 @@
   collections:
     - es_udc_gac.smart_sharedfs
 
-  # TODO: avoid redundancy of the list of module files
-  # It is required to load the module files as vars in order to template variables
-  # e.g., to template the variable 'orchestrator_url' in 03-services.yml to the value of "{{ server_ip }}"
-  # templating all variables in the resulting config.yml file allows scripts to properly get the actual values
   vars_files:
       - paths.yml
-      - "{{ config_modules }}/01-general.yml"
-      - "{{ config_modules }}/02-hosts.yml"
-      - "{{ config_modules }}/03-services.yml"
-      - "{{ config_modules }}/04-disk.yml"
-      - "{{ config_modules }}/05-power.yml"
-      - "{{ config_modules }}/06-hdfs.yml"
-      - "{{ config_modules }}/07-containers.yml"
-      - "{{ config_modules }}/08-apps.yml"
-      - "{{ config_modules }}/09-plugins.yml"
 
   vars:
-    modules:
-      - "{{ config_modules }}/01-general.yml"
-      - "{{ config_modules }}/02-hosts.yml"
-      - "{{ config_modules }}/03-services.yml"
-      - "{{ config_modules }}/04-disk.yml"
-      - "{{ config_modules }}/05-power.yml"
-      - "{{ config_modules }}/06-hdfs.yml"
-      - "{{ config_modules }}/07-containers.yml"
-      - "{{ config_modules }}/08-apps.yml"
-      - "{{ config_modules }}/09-plugins.yml"
+    ## Config modules are discovered from the modules directory: any file named 'NN-*.yml' (e.g., 01-general.yml)
+    ## Template modules (template.NN-*.yml) are not matched. Sort to keep the file order
+    module_files: "{{ query('fileglob', config_modules + '/[0-9][0-9]-*.yml') | sort }}"
 
   tasks:
+    - name: Check that config modules exist
+      fail:
+        msg: "No config modules found in {{ config_modules }}"
+      when: module_files | length == 0
+
+    # It is required to load the module files as vars in order to template variables
+    # e.g., to template the variable 'orchestrator_url' in 03-services.yml to the value of "{{ server_ip }}"
+    # templating all variables in the resulting config.yml file allows scripts to properly get the actual values
+    - name: Load module variables
+      include_vars: "{{ item }}"
+      loop: "{{ module_files }}"
+
     - name: Render and load each module as data
       set_fact:
         merged_config: >-
@@ -43,7 +35,7 @@
             merged_config | default({}) |
             combine((lookup('template', item) | from_yaml | parse_types), recursive=True)
           }}
-      loop: "{{ modules | sort }}" ## sort to keep the file order
+      loop: "{{ module_files }}"
 
     - name: Write merged configuration to file
       copy:
