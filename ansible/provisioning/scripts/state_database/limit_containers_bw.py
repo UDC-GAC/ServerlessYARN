@@ -62,9 +62,12 @@ def main(hosts_str, config_file):
                 request = generate_request(container, write_to_escale, "disk_write")
                 final_requests.append(request)
 
-    ## TODO: get scaler timelapse from service config
-    SCALER_TIMELAPSE = 5
-    time.sleep(SCALER_TIMELAPSE) # wait SCALER TIMELAPSE to avoid mixing this requests with older requests from other services
+    ## Get Scaler polling frequency from service config
+    scaler_url = "{0}/service/scaler".format(orchestrator_url)
+    scaler_response = session.get(scaler_url)
+    scaler_data = json.loads(scaler_response.content)
+    SCALER_POLLING_FREQ = scaler_data.get('config', {}).get('POLLING_FREQUENCY', 5)
+    time.sleep(SCALER_POLLING_FREQ) # wait SCALER POLLING FREQUENCY to avoid mixing this requests with older requests from other services
 
     print("FINAL REQUESTS ARE:")
     for r in final_requests:
