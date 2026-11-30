@@ -12,8 +12,8 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import WebDriverException
 
 
-from ui.bigdata.forms import AddHdfsFileForm, GetHdfsFileForm, AddHdfsDirForm, DeleteHdfsFileForm
-from ui.background.tasks import get_pending_tasks_messages
+from ui.bigdata.forms import AddHdfsFileForm, GetHdfsFileForm, AddHdfsDirForm, DeleteHdfsFileForm, StartHdfsMonitorForm
+from ui.background.tasks import get_pending_tasks_messages, register_task, get_running_task_ids_by_name
 
 from ui.views.apps.operations import getApps
 from ui.views.hdfs.utils import State, addDirHDFS, addFileHDFS, getFileHDFS, removeFileHDFS
@@ -22,6 +22,7 @@ from ui.views.core.utils import redirect_with_errors
 from ui.domain.structures import retrieve_global_hdfs_app
 
 from ui.bigdata.playbooks import get_hdfs_filesystem
+from ui.background.bigdata_tasks import monitor_global_hdfs_replication, request_monitor_global_hdfs_stop, MONITOR_HDFS_TASK_NAME
 
 webdriver_state = State()
 
@@ -244,6 +245,11 @@ def hdfs(request):
     context['requests']['info'] = requests_info
     context['config'] = settings.PLATFORM_CONFIG
 
+    ## HDFS replication monitor
+    if settings.PLATFORM_CONFIG["hdfs_replication_mode"] == "monitor":
+        context['monitor_running'] = len(get_running_task_ids_by_name(MONITOR_HDFS_TASK_NAME)) > 0
+        context['startMonitorForm'] = StartHdfsMonitorForm()
+
     return render(request, 'hdfs.html', context)
 
 
@@ -264,5 +270,50 @@ def manage_global_hdfs(request):
 
     return redirect('hdfs')
 
+def manage_monitor(request):
+    if settings.PLATFORM_CONFIG["hdfs_replication_mode"] != "monitor":
+        return redirect_with_errors("hdfs", ["Monitor replication mode is not enabled"])
 
+    state = request.POST.get('manage_monitor', None)
 
+    ## Stop monitor
+    if state == "monitor_off":
+        running_monitors = get_running_task_ids_by_name(MONITOR_HDFS_TASK_NAME)
+        if not running_monitors:
+            return redirect_with_errors("hdfs", ["HDFS monitor is not running"])
+        for task_id in running_monitors:
+            request_monitor_global_hdfs_stop(task_id)
+        return redirect("hdfs")
+
+    ## Start monitor
+    if state == "monitor_on":
+        if get_running_task_ids_by_name(MONITOR_HDFS_TASK_NAME):
+            return redirect_with_errors("hdfs", ["HDFS monitor is already running"])
+
+        form = StartHdfsMonitorForm(request.POST)
+        if not form.is_valid():
+            errors = ["{0}: {1}".format(field, " ".join(field_errors)) for field, field_errors in form.errors.items()]
+            return redirect_with_errors("hdfs", errors)
+
+        try:
+            response = urllib.request.urlopen(settings.BASE_URL + "/structure/")
+            data_json = json.loads(response.read())
+        except urllib.error.HTTPError:
+            data_json = {}
+
+        apps, _ = getApps(data_json)
+        global_hdfs_app, namenode_container_info, _ = retrieve_global_hdfs_app(apps)
+
+        if not global_hdfs_app or not namenode_container_info:
+            return redirect_with_errors("hdfs", ["Global HDFS seems down"])
+
+        monitor_task = monitor_global_hdfs_replication.delay(
+            global_hdfs_app['name'], namenode_container_info['host'], namenode_container_info['name'],
+            polling_frequency=form.cleaned_data['polling_frequency'],
+            read_threshold=form.cleaned_data['read_threshold'],
+            write_threshold=form.cleaned_data['write_threshold']
+        )
+        register_task(monitor_task.id, MONITOR_HDFS_TASK_NAME)
+        return redirect("hdfs")
+
+    return redirect_with_errors("hdfs", ["Unknown monitor operation"])

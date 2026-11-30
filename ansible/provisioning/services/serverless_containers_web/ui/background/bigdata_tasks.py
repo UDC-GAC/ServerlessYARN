@@ -20,6 +20,7 @@ from ui.background.tasks import (redis_server, lock_key, register_task, update_t
 import ui.bigdata.playbooks as bigdata_playbooks
 from ui.bigdata.resources import set_hadoop_resources
 from ui.bigdata.data_locality import record_deployment, clear_registry
+from ui.bigdata import DEFAULT_HDFS_MONITOR_VALUES
 
 
 ## Hadoop apps
@@ -164,8 +165,35 @@ def remove_file_from_hdfs(self, namenode_host, namenode_container, path_to_delet
     bigdata_playbooks.remove_file_from_hdfs(namenode_host, namenode_container, path_to_delete)
 
 ## Global HDFS
+MONITOR_HDFS_TASK_NAME = "monitor_hdfs_task"
+MONITOR_HDFS_STOP_KEY_PREFIX = "monitor_hdfs_stop"
+
+def _get_monitor_stop_key(task_id):
+    return "{0}:{1}".format(MONITOR_HDFS_STOP_KEY_PREFIX, task_id)
+
+def request_monitor_global_hdfs_stop(task_id):
+    """Ask a running HDFS replication monitor to stop (it will exit within a second)"""
+    ## Expire the key just in case the monitor has already finished and never consumes it
+    redis_server.set(_get_monitor_stop_key(task_id), 1, ex=3600)
+
 @shared_task(bind=True)
-def monitor_global_hdfs_replication(self, global_app_name, global_namenode_host, global_namenode_name):
+def monitor_global_hdfs_replication(self, global_app_name, global_namenode_host, global_namenode_name,
+                                    polling_frequency=DEFAULT_HDFS_MONITOR_VALUES['polling_frequency'],
+                                    read_threshold=DEFAULT_HDFS_MONITOR_VALUES['read_threshold'],
+                                    write_threshold=DEFAULT_HDFS_MONITOR_VALUES['write_threshold']):
+
+    stop_key = _get_monitor_stop_key(self.request.id)
+
+    def stop_requested():
+        return redis_server.exists(stop_key)
+
+    def sleep_until_next_poll():
+        """Sleep for a polling period, waking up early if a stop has been requested. Returns True if the monitor must stop"""
+        end_time = time.time() + polling_frequency
+        while time.time() < end_time:
+            if stop_requested(): return True
+            time.sleep(min(1, max(0, end_time - time.time())))
+        return stop_requested()
 
     def reload_db_info(global_app_url, global_namenode_url):
         ## Global app
@@ -179,17 +207,13 @@ def monitor_global_hdfs_replication(self, global_app_name, global_namenode_host,
 
         return global_app, global_namenode, hosts
 
-    ## TODO: make the polling frequency and thresholds dynamically configurable variables from the interface
-    polling_frequency = 30
-    threshold = 0.15
-    read_threshold = threshold
-    write_threshold = threshold
-
     global_app_url = "/".join([settings.BASE_URL, "structure", global_app_name ])
     global_namenode_url = "/".join([settings.BASE_URL, "structure", global_namenode_name ])
 
     ## HDFS has just started, wait until next polling period
-    time.sleep(polling_frequency)
+    if sleep_until_next_poll():
+        redis_server.delete(stop_key)
+        return
 
     ## Reload DB info
     global_app, global_namenode, hosts = reload_db_info(global_app_url, global_namenode_url)
@@ -231,8 +255,10 @@ def monitor_global_hdfs_replication(self, global_app_name, global_namenode_host,
             ## Enforce HDFS replication only if global cluster has low I/O usage (at least below the threshold)
             bigdata_playbooks.set_global_hdfs_replication(global_namenode_host, global_namenode_name, settings.PLATFORM_CONFIG['global_hdfs_replication'])
 
-        time.sleep(polling_frequency)
+        if sleep_until_next_poll(): break
         global_app, global_namenode, hosts = reload_db_info(global_app_url, global_namenode_url)
+
+    redis_server.delete(stop_key)
 
 @shared_task(bind=True)
 def start_global_hdfs_task(self, url, app, app_files, containers, virtual_cluster, put_field_data, hosts):
@@ -295,7 +321,7 @@ def start_global_hdfs_task(self, url, app, app_files, containers, virtual_cluste
     ## Run the replication factor monitor
     if settings.PLATFORM_CONFIG["hdfs_replication_mode"] == "monitor":
         monitor_task = monitor_global_hdfs_replication.delay(app, nn_host, nn_container)
-        register_task(monitor_task.id,"monitor_hdfs_task")
+        register_task(monitor_task.id, MONITOR_HDFS_TASK_NAME)
 
     end_time = timeit.default_timer()
     runtime = "{:.2f}".format(end_time-start_time)

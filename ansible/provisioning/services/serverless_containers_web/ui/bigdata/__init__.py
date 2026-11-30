@@ -15,6 +15,13 @@ DEFAULT_HDFS_VALUES = {
     "global_output": "/user/{username}"
 }
 
+## Default parameters of the global HDFS replication monitor (can be overridden from the HDFS view when starting it)
+DEFAULT_HDFS_MONITOR_VALUES = {
+    "polling_frequency": 30, # seconds
+    "read_threshold": 0.15,  # max fraction of disk read bandwidth in use to allow replication
+    "write_threshold": 0.15  # max fraction of disk write bandwidth in use to allow replication
+}
+
 def is_bigdata_app(app_type):
     """Whether the app is deployed as a Hadoop cluster, i.e., with a master container and worker containers"""
     return app_type in settings.VARS_CONFIG['bigdata_app_types']

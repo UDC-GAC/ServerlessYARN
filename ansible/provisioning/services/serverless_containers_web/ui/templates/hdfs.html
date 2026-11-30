@@ -23,6 +23,16 @@
         <p><a href="{{ namenode_url }}">Namenode</a></p>
     {% endif %}
 
+    <!-- HDFS Monitor -->
+    {% if config.hdfs_replication_mode == 'monitor' %}
+        {% if monitor_running %}
+            {% include 'functions/switch.html' with switch_url="manage_monitor" switch_name="manage_monitor" switch_prefix="monitor" state=True on_state_label="Stop monitor" %}
+            <p></p>
+        {% else %}
+            {% include 'functions/form.html' with form_id="start-hdfs-monitor" button_name="Start monitor" form_title="Start HDFS replication monitor" form=startMonitorForm %}
+        {% endif %}
+    {% endif %}
+
     <!-- Global HDFS app -->
     {% if global_hdfs_ready and config.display_global_hdfs_app %}
         <ul>

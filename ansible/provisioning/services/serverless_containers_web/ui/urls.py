@@ -16,7 +16,6 @@ urlpatterns = [
     path('apps/<structure_name>/switch', views.apps.apps_guard_switch, name='apps_guard_switch'),
     path('apps/<structure_name>/stop', views.apps.apps_stop_switch, name='apps_stop_switch'),
     path('apps/drop_caches', views.apps.drop_caches, name='drop_caches'),
-    path('apps/enable_monitor', views.apps.enable_monitor, name='enable_monitor'),
     # Users
     path('users', views.users.users, name='users'),
     path('users/<structure_name>/switch', views.users.users_guard_switch, name='users_guard_switch'),
@@ -29,6 +28,7 @@ urlpatterns = [
     # HDFS
     path('hdfs', views.hdfs.hdfs, name='hdfs'),
     path('hdfs/manage_global_hdfs', views.hdfs.manage_global_hdfs, name='manage_global_hdfs'),
+    path('hdfs/manage_monitor', views.hdfs.manage_monitor, name='manage_monitor'),
     # Common
     path('structure_detail=<structure_name>_<structure_type>', views.common.structure_detail, name='structure_detail'),
     path('alerts/remove/<alert_id>', views.common.remove_pending_task, name='remove_alert'),

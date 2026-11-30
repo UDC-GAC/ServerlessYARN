@@ -64,6 +64,17 @@ def remove_task_by_name(task_name):
                 remove_task(task_id)
                 return
 
+def get_running_task_ids_by_name(task_name):
+    """Get the IDs of the registered tasks with the given name that have not finished yet"""
+    task_ids = []
+    for key in redis_server.scan_iter("{0}:*".format(redis_prefix)):
+        stored_task_name = redis_server.hget(key, "task_name")
+        if stored_task_name and stored_task_name.decode("utf-8") == task_name:
+            task_id = key.decode("utf-8")[len(redis_prefix) + 1:]
+            if task_id and AsyncResult(task_id).status not in ("SUCCESS", "FAILURE"):
+                task_ids.append(task_id)
+    return task_ids
+
 def get_pending_tasks():
     still_pending_tasks = []
     successful_tasks = []

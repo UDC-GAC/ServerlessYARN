@@ -7,7 +7,7 @@ from crispy_forms.bootstrap import FormActions
 from copy import deepcopy
 from django.conf import settings
 from ui.forms import DEFAULT_COMMON_FIELDS, AddAppForm, config
-from ui.bigdata import SUPPORTED_FRAMEWORKS, DEFAULT_HDFS_VALUES
+from ui.bigdata import SUPPORTED_FRAMEWORKS, DEFAULT_HDFS_VALUES, DEFAULT_HDFS_MONITOR_VALUES
 
 ### Apps
 class AddHadoopAppForm(AddAppForm):
@@ -247,5 +247,42 @@ class DeleteHdfsFileForm(forms.Form):
             Field('dest_path', readonly=True),
             FormActions(
                 Submit('save', 'Delete file/directory (rm)', css_class='caja'),
+            )
+        )
+
+
+class StartHdfsMonitorForm(forms.Form):
+    """Parameters of the global HDFS replication monitor"""
+    manage_monitor = forms.CharField(initial="monitor_on", required=True)
+
+    polling_frequency = forms.IntegerField(label="Polling frequency (seconds)",
+            required=True, min_value=1,
+            initial=DEFAULT_HDFS_MONITOR_VALUES['polling_frequency']
+            )
+
+    read_threshold = forms.FloatField(label="Disk read threshold (max fraction of bandwidth in use to allow replication, between 0 and 1)",
+            required=True, min_value=0, max_value=1,
+            initial=DEFAULT_HDFS_MONITOR_VALUES['read_threshold']
+            )
+
+    write_threshold = forms.FloatField(label="Disk write threshold (max fraction of bandwidth in use to allow replication, between 0 and 1)",
+            required=True, min_value=0, max_value=1,
+            initial=DEFAULT_HDFS_MONITOR_VALUES['write_threshold']
+            )
+
+    def __init__(self, *args, **kwargs):
+        super(StartHdfsMonitorForm, self).__init__(*args, **kwargs)
+        self.helper = FormHelper()
+        self.helper.form_id = 'id-starthdfsmonitorform'
+        self.helper.form_class = 'form-group'
+        self.helper.form_method = 'post'
+        self.helper.form_action = 'manage_monitor'
+        self.helper.layout = Layout(
+            Field('manage_monitor', type="hidden", readonly=True),
+            Field('polling_frequency', step="1"),
+            Field('read_threshold', step="0.01"),
+            Field('write_threshold', step="0.01"),
+            FormActions(
+                Submit('save', 'Start monitor', css_class='caja'),
             )
         )
