@@ -1,4 +1,11 @@
-## TODO: if base image is created but children images already exist, delete them and re-create them
+## Builds the image of an app type ('item'), rebuilding it only when its build inputs changed
+## Build inputs are tracked with the 'image_fingerprint' module (see plugins/modules/image_fingerprint.py):
+##   - the rendered definition file (ignoring blank and comment lines)
+##   - the files imported in the '%files' section of the definition file
+##   - the fingerprint of the parent image (so any change is transitively propagated to children images)
+## The fingerprint of each image is stored in '<image name>.buildinfo.json', next to the image
+## Previous builds are kept in a cache ('images_cache_dir') so going back to previous inputs restores the previous image instead of rebuilding it
+## Note: images must be processed in dependency order (parents first), as done in playbooks/start_containers_playbook.yml
 - name: Image creation ({{ item }})
   delegate_to: localhost
   run_once: yes
@@ -12,39 +19,56 @@
     - app_base_image_file: "{{ app_mapping[app_base_type]['image'] if app_base_type is not none }}" # will be used in the definition image templates
     - extra_files_directory: "{{ apps_dir }}/{{ app_mapping[item]['install_extra_files'] if 'install_extra_files' in app_mapping[item] }}" # directory on server with the app configuration, relative to 'ansible/provisioning'
     - installed_app_directory: "{{ images_build_dir }}/{{ app_dir|basename if item == 'generic_app' else item }}" # installation path of app on server
+    ## Image build tracking
+    - image_build_dir: "{{ installed_app_directory }}/../.." # working directory of the build, relative paths in '%files' are resolved against it
+    - image_path: "{{ installed_app_directory }}/{{ image_file }}"
+    - parent_image_path: "{{ images_build_dir + '/' + app_mapping[item]['image_dependency'] + '/' + app_mapping[app_mapping[item]['image_dependency']]['image'] if 'image_dependency' in app_mapping[item] else '' }}"
+    - image_cache_path: "{{ images_cache_dir }}/{{ installed_app_directory | basename }}"
+    - image_force_rebuild: "{{ item in force_image_rebuild_list or 'all' in force_image_rebuild_list }}"
   block:
-    - name: Check if app image already exists ({{ item }})
-      stat:
-        path: "{{ installed_app_directory }}/{{ image_file }}"
-        get_checksum: false
-        get_mime: false
-        get_attributes: false
-      register: stat_server_image_output
+    ## Stage all the build inputs (always, so their fingerprint can be compared with the one of the existing image)
+    - name: Create app directory in server ({{ item }})
+      file:
+        path: "{{ installed_app_directory }}"
+        state: directory
 
-    - name: Create app image ({{ item }})
-      when: not stat_server_image_output.stat.exists
+    - name: Copy app definition file ({{ item }})
+      template:
+        src: "{{ templates_dir }}/{{ definition_template }}"
+        dest: "{{ installed_app_directory }}/{{ definition_file }}"
+
+    ## Local directory copies are done by calling rsync directly instead of using the synchronize module:
+    ##   synchronize always writes to the inventory host (a node in this play), 'delegate_to' only changes the host where rsync runs (the source side)
+    ## rsync options:
+    ##   --delete removes files no longer present in the source (excluded files are kept)
+    ##   --checksum compares files by content instead of size + modification time, as the build inputs are tracked by content
+    ##   --omit-dir-times avoids reporting directories as changed after the templating tasks write into them
+    ##   --itemize-changes lists the changes, so the task only reports 'changed' when something was actually copied or deleted
+
+    ## Copy BDWatchdog source (only imported by the base image)
+    ## A dedicated directory is used so other playbooks syncing BDWatchdog do not modify the image build inputs
+    - name: Copy BDWatchdog source files for image build ({{ item }})
+      when: item == 'base'
       block:
-        - name: Create app directory in server ({{ item }})
-          file:
-            path: "{{ installed_app_directory }}"
-            state: directory
-
-        - name: Copy app definition file ({{ item }})
-          template:
-            src: "{{ templates_dir }}/{{ definition_template }}"
-            dest: "{{ installed_app_directory }}/{{ definition_file }}"
-
-        ## Copy BDWatchdog source
         - name: Copy BDWatchdog source
-          synchronize:
-            src: "{{ externals_dir }}/{{ bdwatchdog_repo }}/"
-            dest: "{{ bdwatchdog_source_path }}"
-            recursive: true
+          command:
+            argv: "{{ ['rsync', '--archive', '--delete', '--checksum', '--omit-dir-times', '--itemize-changes']
+                      + (['--dry-run'] if ansible_check_mode else [])
+                      + (bdwatchdog_templated_files | map('regex_replace', '^', '--exclude=/') | list)
+                      + [externals_dir + '/' + bdwatchdog_repo + '/', bdwatchdog_image_source_path + '/'] }}"
+          vars:
+            bdwatchdog_templated_files: # templated below, excluded to avoid overwriting them on each run (and to keep them on delete)
+              - MetricsFeeder/scripts/run_atop_stream.sh
+              - MetricsFeeder/scripts/run_atop_stream_with_java_translation.sh
+              - services_config.yml
+          check_mode: false # rsync runs with --dry-run in check mode
+          register: bdwatchdog_sync
+          changed_when: bdwatchdog_sync.stdout | length > 0
 
         - name: Copy BDWatchdog atop scripts to BDWatchdog source dir
           template:
             src: "{{ templates_dir }}/services/bdwatchdog/{{ file }}"
-            dest: "{{ bdwatchdog_source_path }}/MetricsFeeder/scripts/{{ file }}"
+            dest: "{{ bdwatchdog_image_source_path }}/MetricsFeeder/scripts/{{ file }}"
           with_items:
             - run_atop_stream.sh
             - run_atop_stream_with_java_translation.sh
@@ -55,49 +79,122 @@
         - name: Copy BDWatchdog services config to BDWatchdog source dir
           template:
             src: "{{ templates_dir }}/services/bdwatchdog/container_services_config.yml"
-            dest: "{{ bdwatchdog_source_path }}/services_config.yml"
+            dest: "{{ bdwatchdog_image_source_path }}/services_config.yml"
 
-        ## Copy other files
-        # Install script
-        - name: Copy app install script if applicable ({{ item }})
-          when: install_script is defined and install_script != '' and item == 'generic_app'
+    ## Copy other files
+    # Install script
+    - name: Copy app install script if applicable ({{ item }})
+      when: install_script is defined and install_script != '' and item == 'generic_app'
+      template:
+        src: "{{ extra_files_directory }}/{{ install_script }}"
+        dest: "{{ installed_app_directory }}/"
+
+    # Optional files directory
+    - name: Copy files from optional directory if applicable ({{ item }})
+      when: install_files is defined and install_files != '' and item == 'generic_app'
+      vars:
+        install_files_src: "{{ extra_files_directory }}/{{ install_files }}"
+        install_files_dest: "{{ installed_app_directory }}/{{ install_files | basename }}"
+      block:
+        - name: Get valid install files for templating ({{ item }})
+          find:
+            paths: "{{ install_files_src }}/"
+            recurse: yes
+            file_type: file
+            excludes: "*.jar,*.zip,*.tar,*.rar,*.gz,*.bz2,*.xz,*.7z,*.tgz"
+          register: files_to_template
+
+        ## Files to be templated are excluded (they are written by the next task), so they are not overwritten on each run
+        ## Note: rsync interprets '*', '?' and '[' in excluded paths as wildcards
+        - name: Copy app optional files directory ({{ item }})
+          command:
+            argv: "{{ ['rsync', '--archive', '--delete', '--checksum', '--omit-dir-times', '--itemize-changes']
+                      + (['--dry-run'] if ansible_check_mode else [])
+                      + (files_to_template.files | map(attribute='path') | map('relpath', install_files_src) | map('regex_replace', '^', '--exclude=/') | list)
+                      + [install_files_src + '/', install_files_dest + '/'] }}"
+          check_mode: false # rsync runs with --dry-run in check mode
+          register: install_files_sync
+          changed_when: install_files_sync.stdout | length > 0
+
+        - name: Process template for each valid file ({{ item }})
           template:
-            src: "{{ extra_files_directory }}/{{ install_script }}"
-            dest: "{{ installed_app_directory }}/"
+            src: "{{ file.path }}"
+            dest: "{{ install_files_dest }}/{{ file.path | relpath(install_files_src + '/') }}"
+          loop: "{{ files_to_template.files }}"
+          loop_control:
+            loop_var: file ## we need to change this inner loop variable to avoid collisions re-using the 'item' variable from the outer loop
+            label: "{{ file.path }}" # label to display on output
 
-        # Optional files directory
-        - name: Copy files from optional directory if applicable ({{ item }})
-          when: install_files is defined and install_files != '' and item == 'generic_app'
-          block:
-            - name: Copy app optional files directory ({{ item }})
-              copy: ## synchronize module would be faster, but it ignores the 'delegate_to' directive
-                src: "{{ extra_files_directory }}/{{ install_files }}"
-                dest: "{{ installed_app_directory }}/"
+    # Big Data (Hadoop) files
+    - name: Copy extra files for Big Data images ({{ item }})
+      import_tasks: "{{ bigdata_tasks }}/image_extra_files.yml"
 
-            - name: Get valid install files for templating ({{ item }})
-              find:
-                paths: "{{ extra_files_directory }}/{{ install_files }}/"
-                recurse: yes
-                file_type: file
-                excludes: "*.jar,*.zip,*.tar,*.rar,*.gz,*.bz2,*.xz,*.7z,*.tgz"
-              register: files_to_template
+    ## Decide whether the image must be built, restored from cache or adopted
+    - name: Check image build inputs ({{ item }})
+      image_fingerprint:
+        action: check
+        app_type: "{{ item }}"
+        image: "{{ image_path }}"
+        definition: "{{ installed_app_directory }}/{{ definition_file }}"
+        build_dir: "{{ image_build_dir }}"
+        parent_image: "{{ parent_image_path }}"
+        extra_inputs: "{{ app_mapping[item]['build_inputs'] | default([]) }}"
+        excludes: "{{ image_input_excludes + (app_mapping[item]['build_inputs_exclude'] | default([])) }}"
+        cache_dir: "{{ image_cache_path }}"
+        cache_keep: "{{ image_cache_keep | int }}"
+        force: "{{ image_force_rebuild }}"
+        adopt: "{{ image_adopt_existing | bool }}"
+      register: image_check
 
-            - name: Process template for each valid file ({{ item }})
-              template:
-                src: "{{ file.path }}"
-                dest: "{{ installed_app_directory }}/{{ install_files | basename }}/{{ file.path | relpath(extra_files_directory + '/' + install_files + '/') }}"
-              loop: "{{ files_to_template.files }}"
-              loop_control:
-                loop_var: file ## we need to change this inner loop variable to avoid collisions re-using the 'item' variable from the outer loop
-                label: "{{ file.path }}" # label to display on output
+    - name: Show image status ({{ item }})
+      debug:
+        msg: "{{ image_check.reasons }}"
 
-        # Big Data (Hadoop) files
-        - name: Copy extra files for Big Data images ({{ item }})
-          import_tasks: "{{ bigdata_tasks }}/image_extra_files.yml"
+    - name: Restore image from cache ({{ item }})
+      when: image_check.cache_hit
+      image_fingerprint:
+        action: restore
+        image: "{{ image_path }}"
+        recipe_hash: "{{ image_check.recipe_hash }}"
+        cache_dir: "{{ image_cache_path }}"
+        cache_keep: "{{ image_cache_keep | int }}"
+
+    - name: Build app image ({{ item }})
+      when: image_check.needs_rebuild
+      block:
+        ## The previous image is moved to the cache (or removed) beforehand: some images import their whole
+        ## directory through '%files' (e.g., generic_app), so the previous image would end up inside the new one
+        - name: Stash previous app image ({{ item }})
+          image_fingerprint:
+            action: stash
+            image: "{{ image_path }}"
+            cache_dir: "{{ image_cache_path }}"
+            cache_keep: "{{ image_cache_keep | int }}"
+            force: "{{ image_force_rebuild }}" # forced rebuilds discard the previous image instead of caching it
+          register: image_stash
+
+        - name: Show image stash status ({{ item }})
+          debug:
+            msg: "{{ image_stash.msg }}"
 
         - name: Build app image ({{ item }})
-          shell: "{{ singularity_command_alias }} build {{ installed_app_directory }}/{{ image_file }} {{ installed_app_directory }}/{{ definition_file }}"
+          shell: "{{ singularity_command_alias }} build {{ image_path }} {{ installed_app_directory }}/{{ definition_file }}"
           args:
-            chdir: "{{ installed_app_directory }}/../.."
+            chdir: "{{ image_build_dir }}"
             executable: /bin/bash
-            creates: "{{ installed_app_directory }}/{{ image_file }}"
+
+    - name: Record image build info ({{ item }})
+      when: image_check.needs_rebuild or image_check.adopt
+      image_fingerprint:
+        action: record
+        app_type: "{{ item }}"
+        image: "{{ image_path }}"
+        definition: "{{ installed_app_directory }}/{{ definition_file }}"
+        build_dir: "{{ image_build_dir }}"
+        parent_image: "{{ parent_image_path }}"
+        extra_inputs: "{{ app_mapping[item]['build_inputs'] | default([]) }}"
+        excludes: "{{ image_input_excludes + (app_mapping[item]['build_inputs_exclude'] | default([])) }}"
+        cache_dir: "{{ image_cache_path }}"
+        cache_keep: "{{ image_cache_keep | int }}"
+        force: "{{ image_force_rebuild and not image_check.adopt }}" # forced rebuilds get a unique fingerprint, so children images are rebuilt too
+        adopt: "{{ image_check.adopt }}"

@@ -112,23 +112,34 @@
           owner: "{{ user_info.user_name }}"
 
       - block:
-          - name: Copy runtime files subdirectory in temporary directory
-            copy: ## synchronize module would be faster, but it ignores the 'delegate_to' directive
-              src: "{{ apps_dir }}/{{ app_dir }}/{{ runtime_files }}"
-              dest: "{{ app_tmpdir }}/{{ container }}/"
-
           - name: Get valid runtime files for templating
             find:
-              paths: "{{ apps_dir }}/{{ app_dir }}/{{ runtime_files }}/"
+              paths: "{{ runtime_files_src }}/"
               recurse: yes
               file_type: file
               excludes: "*.jar,*.zip,*.tar,*.rar,*.gz,*.bz2,*.xz,*.7z,*.tgz"
             register: files_to_template
 
+          ## rsync is called directly instead of using the synchronize module: synchronize always writes to the inventory host (a node in this play),
+          ## 'delegate_to' only changes the host where rsync runs (the source side)
+          ## Files to be templated are excluded (they are written by the next task), so they are not overwritten on each run
+          ## (--delete removes files no longer in the source, except excluded ones; --checksum compares by content; --omit-dir-times avoids
+          ## reporting directories as changed after templating; --itemize-changes lists changes to report 'changed' accurately)
+          ## Note: rsync interprets '*', '?' and '[' in excluded paths as wildcards
+          - name: Copy runtime files subdirectory in temporary directory
+            command:
+              argv: "{{ ['rsync', '--archive', '--delete', '--checksum', '--omit-dir-times', '--itemize-changes']
+                        + (['--dry-run'] if ansible_check_mode else [])
+                        + (files_to_template.files | map(attribute='path') | map('relpath', runtime_files_src) | map('regex_replace', '^', '--exclude=/') | list)
+                        + [runtime_files_src + '/', runtime_files_dest + '/'] }}"
+            check_mode: false # rsync runs with --dry-run in check mode
+            register: runtime_files_sync
+            changed_when: runtime_files_sync.stdout | length > 0
+
           - name: Template runtime files and store in temporary directory
             template:
               src: "{{ file.path }}"
-              dest: "{{ app_tmpdir }}/{{ container }}/{{ runtime_files | basename }}/{{ file.path | relpath(apps_dir + '/' + app_dir + '/' + runtime_files + '/') }}"
+              dest: "{{ runtime_files_dest }}/{{ file.path | relpath(runtime_files_src + '/') }}"
             loop: "{{ files_to_template.files }}"
             loop_control:
               loop_var: file
@@ -138,6 +149,9 @@
         when: "runtime_files != '' and ('start_app' in ansible_run_tags or stop_script | default('') != '')"
         delegate_to: localhost
         run_once: yes
+        vars:
+          runtime_files_src: "{{ apps_dir }}/{{ app_dir }}/{{ runtime_files }}"
+          runtime_files_dest: "{{ app_tmpdir }}/{{ container }}/{{ runtime_files | basename }}"
 
       - name: Create output directory in container
         when: output_dir is defined and output_dir != ""

@@ -19,6 +19,26 @@
     - "{{ defaults }}"
     - "{{ main_config }}"
 
+  vars:
+    ## Apptainer images (built by tasks/containers_setup/apptainer_container_image_setup.yml)
+    ## Optional keys: 'image_dependency' (parent image), 'install_extra_files', 'build_inputs' (extra files/directories to track
+    ## as build inputs, besides those imported in '%files') and 'build_inputs_exclude' (name patterns to ignore when hashing inputs)
+    - generic_app_mapping: # definition files are relative to the templates directory
+        base:
+          definition_file: images/ubuntu_container.def
+          image: ubuntu_container.sif
+        generic_app:
+          definition_file: images/generic_app.def
+          image: "{{ app_dir|basename + '.sif' if app_dir is defined }}"
+          install_extra_files: "{{ app_dir if app_dir is defined }}" # directory relative to ansible/provisioning/apps
+          image_dependency: base
+        tcp_tracker:
+          definition_file: services/tcp_tracker/tcpconnect_tracker.def
+          image: tcpconnect_tracker.sif
+          image_dependency: base
+    ## Big Data images (hadoop_app, spark_app, hdfs_frontend) are defined in vars/bigdata.yml
+    - app_mapping: "{{ generic_app_mapping | combine(bigdata_app_mapping) }}"
+
   environment:
     BDWATCHDOG_PATH: "{{ bdwatchdog_path }}"
     SERVERLESS_PATH: "{{ serverless_containers_path }}"
@@ -43,19 +63,9 @@
       when: "container_engine == 'apptainer'"
       vars:
         - app_type: "{{ 'generic_app' if install_script is defined and install_script != '' else 'base' }}"
-        - generic_app_mapping: # definition files are relative to the templates directory
-            base:
-              definition_file: images/ubuntu_container.def
-              image: ubuntu_container.sif
-            generic_app:
-              definition_file: images/generic_app.def
-              image: "{{ app_dir|basename + '.sif' if app_dir is defined }}"
-              install_extra_files: "{{ app_dir if app_dir is defined }}" # directory relative to ansible/provisioning/apps
-              image_dependency: base
-        ## Big Data images (hadoop_app, spark_app, hdfs_frontend) are defined in vars/bigdata.yml
-        - app_mapping: "{{ generic_app_mapping | combine(bigdata_app_mapping) }}"
+        ## app_mapping is defined at play level (it is also used by tcp_tracker_launch.yml)
       block:
-        ## Image creation
+        ## Image creation (images are only rebuilt if their build inputs or their parent images changed)
         - include_tasks: "{{ container_tasks }}/apptainer_container_image_setup.yml" # beware of the differences of 'include_tasks' vs 'import_tasks', such as tagging
           loop: "{{ reverse_image_dependencies }}"
           tags: create_app, setup_hdfs

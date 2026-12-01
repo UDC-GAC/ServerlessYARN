@@ -18,6 +18,26 @@ This directory contains the main code of the repository, including Ansible autom
 - `tools/`: Utility libraries.
 - `vars/`: Shared variables for Ansible's tasks
 
+## Container images
+
+Apptainer images are built by `tasks/containers_setup/apptainer_container_image_setup.yml` (imported from `playbooks/start_containers_playbook.yml`). Images are defined in `app_mapping` (see `start_containers_playbook.yml` and `vars/bigdata.yml`), where `image_dependency` sets the parent image an image is built upon (e.g., `base` -> `hadoop_app` -> `spark_app`).
+
+Each image is only rebuilt when its build inputs change. These inputs are tracked by the `image_fingerprint` module (`plugins/modules/image_fingerprint.py`) and include:
+
+- The rendered definition file, ignoring blank lines and comment lines (lines starting with `#`).
+- The files imported through the `%files` section of the definition file (content, relative path and permissions), excluding names matching `image_input_excludes`. Inputs not listed in `%files` can be added with the `build_inputs` key of `app_mapping`.
+- The fingerprint of the parent image, so a change in an image is propagated to all its children images.
+
+The fingerprint of each image is stored in `<image name>.buildinfo.json`, next to the image. When an image is rebuilt, the previous one is kept in `images_cache_dir` (up to `image_cache_keep` builds per image), so going back to previous build inputs (e.g., reverting a change in the base image definition) restores the cached images instead of rebuilding them. Children images are only rebuilt when the fingerprint of their parent actually differs from the one they were built upon.
+
+The following variables (`vars/main.yml`) can be overridden with `-e`:
+
+- `force_image_rebuild`: comma-separated list of app types (or `all`) to rebuild even if their inputs did not change (e.g., to get updated packages); their children are rebuilt too.
+- `image_adopt_existing`: set to `true` to create the build info of existing images without rebuilding them (e.g., the first time this mechanism is used with already built images).
+- `image_cache_keep`: number of previous builds kept per image (`0` disables the cache).
+
+Changes that are not part of the build inputs (e.g., new versions of packages installed in `%post` or a new upstream `ubuntu` Docker image) are not detected; use `force_image_rebuild` in such cases.
+
 ## Secrets
 
 All secrets used by the platform (CouchDB admin password, CouchDB Erlang cookie and Django secret key) are defined in a single place:

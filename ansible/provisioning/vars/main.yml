@@ -16,6 +16,15 @@ app_output_data: "{{ installation_path }}/output_data"
 
 images_build_dir: "{{ installation_path }}/apps"
 images_dist_dir: "{{ installation_path }}/images"
+images_cache_dir: "{{ installation_path }}/images_cache" # previous builds of each image, restored when going back to previous build inputs
+bdwatchdog_image_source_path: "{{ images_build_dir }}/base/BDWatchdog_source" # BDWatchdog source imported into the base image
+
+## Image rebuild control (see tasks/containers_setup/apptainer_container_image_setup.yml); these can be overridden with '-e'
+image_cache_keep: 1 # number of previous builds kept in cache per image (0 disables the cache)
+force_image_rebuild: [] # app types to rebuild even if their build inputs did not change, or 'all' (e.g., -e force_image_rebuild=base,hadoop_app); children images are rebuilt too
+force_image_rebuild_list: "{{ (force_image_rebuild.split(',') if force_image_rebuild is string else force_image_rebuild) | map('trim') | list }}"
+image_adopt_existing: false # adopt existing images without build info as they are (instead of rebuilding them), e.g., the first time image tracking is used
+image_input_excludes: [".git", "__pycache__", "*.pyc"] # file/directory name patterns ignored when hashing the files imported into images
 
 ## Power budgeting
 # MongoDB
