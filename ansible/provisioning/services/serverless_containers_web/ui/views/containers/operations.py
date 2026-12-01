@@ -9,7 +9,7 @@ from ui.background.tasks import register_task, start_containers_task_v2, remove_
 from ui.domain.state_db import getLimits, getDbData
 from ui.views.core.utils import setStructureResourcesForm, setLimitsForm, getStructuresValuesLabels
 from ui.domain.structures import getHostsNames, compareStructureNames
-from ui.domain.placement import getFreestDisk, checkAvailableResources
+from ui.domain.placement import getDisksRoundRobin, checkAvailableResources
 from ui.views.containers.utils import setAddContainersForm
 
 def getContainers(data, include_forms=True):
@@ -91,18 +91,23 @@ def processAddContainers(request, url, **kwargs):
 
         new_containers[hostname] = host_requested_containers
 
-        if "disk_read" in SUPPORTED_RESOURCES and "disk_write" in SUPPORTED_RESOURCES:
-            disks[hostname] = {}
-            # TODO: assign disks to containers in a more efficient way, instead of just choosing the same disk for all containers in the same host
-            disk = getFreestDisk(host, int(container_resources["disk_read_min"]) * host_requested_containers, int(container_resources["disk_write_min"]) * host_requested_containers)
-            if not disk:
-                return "Error host {0} does not have a disk with enough bandwidth (requested read: {1}, write: {2})".format(
+        if "disk_read" in SUPPORTED_RESOURCES and "disk_write" in SUPPORTED_RESOURCES and host_requested_containers > 0:
+            # Distribute containers among all host disks in a round-robin fashion, skipping disks without enough bandwidth
+            disk_read_min = int(container_resources["disk_read_min"])
+            disk_write_min = int(container_resources["disk_write_min"])
+            assigned_disks = getDisksRoundRobin(host, host_requested_containers, disk_read_min, disk_write_min)
+            if assigned_disks is None:
+                return "Error host {0} does not have enough disk bandwidth for {1} containers (requested per container read: {2}, write: {3})".format(
                     hostname,
-                    int(container_resources["disk_read_min"]) * host_requested_containers,
-                    int(container_resources["disk_write_min"]) * host_requested_containers
+                    host_requested_containers,
+                    disk_read_min,
+                    disk_write_min
                 )
-            disks[hostname]['name'] = disk
-            disks[hostname]['path'] = host['resources']['disks'][disk]['path']
+            # One entry per container, in the same order the containers will be created
+            disks[hostname] = [
+                {'name': disk, 'path': host['resources']['disks'][disk]['path']}
+                for disk in assigned_disks
+            ]
 
     task = start_containers_task_v2.delay(new_containers, container_resources, disks)
     print("Starting task with id {0}".format(task.id))

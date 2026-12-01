@@ -435,7 +435,7 @@ def start_containers_task_v2(new_containers, container_resources, disks):
 
     containers_info = []
     for host in added_containers:
-        for container in added_containers[host]:
+        for i, container in enumerate(added_containers[host]):
             container_info = {}
             container_info['container_name'] = container
             container_info['host'] = host
@@ -446,9 +446,11 @@ def start_containers_task_v2(new_containers, container_resources, disks):
                     if resource_key in container_resources:
                         container_info[resource_key] = container_resources[resource_key]
 
-            if len(disks) > 0:
-                container_info['disk'] = disks[host]['name']
-                container_info['disk_path'] = "/".join([disks[host]['path'], settings.VARS_CONFIG['bind_dir_name'], container])
+            # Disks are assigned per container (round-robin among host disks), following the order in which containers are created
+            if host in disks and i < len(disks[host]):
+                container_disk = disks[host][i]
+                container_info['disk'] = container_disk['name']
+                container_info['disk_path'] = "/".join([container_disk['path'], settings.VARS_CONFIG['bind_dir_name'], container])
 
             containers_info.append(container_info)
 

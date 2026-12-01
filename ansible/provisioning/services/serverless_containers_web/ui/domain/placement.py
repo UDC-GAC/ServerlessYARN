@@ -41,6 +41,67 @@ def getFreestDisk(host, requested_read_bw, requested_write_bw):
     return freest_disk
 
 
+def getDisksRoundRobin(host, number_of_containers, requested_read_bw, requested_write_bw):
+    """
+    Assigns a disk to each one of the 'number_of_containers' containers to be deployed on 'host', distributing them cyclically
+    (round-robin) among all the host disks. Each disk is only assigned to a container if it still has enough free read, write
+    and combined bandwidth to fit the container's requested bandwidth (taking into account the containers already assigned to
+    it in this same distribution). Disks are visited starting from the freest one (based on combined free bandwidth), so a single
+    container is placed on the same disk getFreestDisk would choose. Disks without enough bandwidth are skipped, so the cycle
+    continues with the remaining disks.
+
+    Returns a list with the disk name assigned to each container (in order), or None if some container cannot fit in any disk.
+    """
+    if number_of_containers <= 0:
+        return []
+
+    if 'disks' not in host['resources'] or not host['resources']['disks']:
+        return None
+
+    ## Copy current free bandwidth of each disk to keep track of the bandwidth reserved during the distribution
+    free_bw = {}
+    for disk_name, disk in host['resources']['disks'].items():
+        consumed_read = disk["max_read"] - disk["free_read"]
+        consumed_write = disk["max_write"] - disk["free_write"]
+        free_bw[disk_name] = {
+            'free_read': disk["free_read"],
+            'free_write': disk["free_write"],
+            'free_total': max(disk["max_read"], disk["max_write"]) - consumed_read - consumed_write
+        }
+
+    ## Freest disks first, using the disk name to break ties and get a deterministic order
+    disk_order = sorted(free_bw, key=lambda d: (-free_bw[d]['free_total'], d))
+    num_disks = len(disk_order)
+
+    assigned_disks = []
+    next_index = 0
+    for _ in range(number_of_containers):
+        assigned_disk = None
+        ## Look for the next disk in the cycle with enough bandwidth
+        for offset in range(num_disks):
+            index = (next_index + offset) % num_disks
+            disk_bw = free_bw[disk_order[index]]
+            if (
+                disk_bw['free_read'] >= requested_read_bw and
+                disk_bw['free_write'] >= requested_write_bw and
+                disk_bw['free_total'] >= requested_read_bw + requested_write_bw
+            ):
+                assigned_disk = disk_order[index]
+                next_index = (index + 1) % num_disks
+                break
+
+        if assigned_disk is None:
+            return None
+
+        ## Reserve bandwidth on the assigned disk
+        free_bw[assigned_disk]['free_read'] -= requested_read_bw
+        free_bw[assigned_disk]['free_write'] -= requested_write_bw
+        free_bw[assigned_disk]['free_total'] -= requested_read_bw + requested_write_bw
+        assigned_disks.append(assigned_disk)
+
+    return assigned_disks
+
+
 def getFreestHost(hosts, container_resources, check_disks, check_energy, limit_key="min"):
 
     freest_host = None
