@@ -7,10 +7,10 @@ nodes:
   hosts:
     host0:
       disks:
-        ssd_0:
-            path: /home/vagrant/ssd
-        hdd_0:
-            path: /home/vagrant/hdd
+        disk_0:
+            path: /home/vagrant/disk0
+        disk_1:
+            path: /home/vagrant/disk1
         lvm:
             path: /home/vagrant/lvm
       containers:

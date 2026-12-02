@@ -103,7 +103,7 @@ def setup_containers_hadoop_network_task(app_containers, master_container, url, 
     app_files['app_type'] = app_type
     master_host = master_container['host']
 
-    # app_containers example = [{'container_name':'host1-cont0','host':'host1','cpu_max':200,'disk':'ssd_0',...},{'container_name':'host2-cont0','host':'host2',...}]
+    # app_containers example = [{'container_name':'host1-cont0','host':'host1','cpu_max':200,'disk':'disk_0',...},{'container_name':'host2-cont0','host':'host2',...}]
     formatted_app_containers = str(app_containers).replace(' ','')
 
     download_time, upload_time = 0,0

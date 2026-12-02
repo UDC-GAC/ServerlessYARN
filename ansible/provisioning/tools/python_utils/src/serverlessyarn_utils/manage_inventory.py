@@ -213,22 +213,16 @@ def create_container_list(host_name, number_of_containers, first_index=0):
 
     return host_containers
 
-def get_disks_dict(hdd_disks, hdd_disks_path_list, ssd_disks, ssd_disks_path_list, create_lvm, lvm_path):
+def get_disks_dict(disks, disks_path_list, create_lvm, lvm_path):
 
     disks_dict = {}
 
-    for i in range(ssd_disks):
-        disk_name = "ssd_{0}".format(i)
-        disk_path = resolve_disk_path(ssd_disks_path_list[i])
-        if disk_path != "":
-            disks_dict[disk_name] = {}
-            disks_dict[disk_name]["path"] = disk_path
-        else:
-            raise Exception("Disk path can't be empty")
+    if disks > len(disks_path_list):
+        raise Exception("Not enough disk paths provided: {0} disks requested but only {1} paths were given".format(disks, len(disks_path_list)))
 
-    for i in range(hdd_disks):
-        disk_name = "hdd_{0}".format(i)
-        disk_path = resolve_disk_path(hdd_disks_path_list[i])
+    for i in range(disks):
+        disk_name = "disk_{0}".format(i)
+        disk_path = resolve_disk_path(disks_path_list[i])
         if disk_path != "":
             disks_dict[disk_name] = {}
             disks_dict[disk_name]["path"] = disk_path

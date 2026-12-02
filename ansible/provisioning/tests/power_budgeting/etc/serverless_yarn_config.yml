@@ -60,10 +60,8 @@ cpus_per_host: 64
 memory_per_host: 231863
 energy_per_host: 200
 # Disk config (only relevant if disk_capabilities is set to "yes")
-hdd_disks_per_host: 1
-hdd_disks_path_list: $HOME/hdd
-ssd_disks_per_host: 1
-ssd_disks_path_list: $HOME/ssd
+disks_per_host: 1
+disks_path_list: $HOME/disk # comma-separated list with (at least) 'disks_per_host' paths
 create_lvm: no # "yes" to create a LVM using the previous disks. Such disks should be indicated using their /dev path
 lvm_path: $HOME/lvm
 

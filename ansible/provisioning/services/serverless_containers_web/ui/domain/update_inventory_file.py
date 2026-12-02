@@ -11,10 +11,8 @@ def add_host(hostname,cpu,mem,disk_info,energy,new_containers):
     disks = {}
     if disk_info:
         disks = get_disks_dict(
-            disk_info['hdd_disks'],
-            disk_info['hdd_disks_path_list'],
-            disk_info['ssd_disks'],
-            disk_info['ssd_disks_path_list'],
+            disk_info['disks'],
+            disk_info['disks_path_list'],
             disk_info['create_lvm'],
             disk_info['lvm_path']
         )
@@ -67,13 +65,13 @@ def add_disks_to_hosts(hosts_to_add_disks, new_disks):
 
     inventory = AnsibleYamlInventory()
     added_disks = {}
-    pattern = re.compile(r"new_[0-9]+", re.IGNORECASE)
+    pattern = re.compile(r"disk_[0-9]+", re.IGNORECASE)
 
     for host in hosts_to_add_disks:
         added_disks[host] = {}
         disks = inventory.get_disks(host)
 
-        ## Create disk names based on last defined name, following the pattern 'new_<id>'
+        ## Create disk names based on last defined name, following the pattern 'disk_<id>'
         disk_id = 0
         existing_disks = []
         for d in disks:
@@ -84,8 +82,7 @@ def add_disks_to_hosts(hosts_to_add_disks, new_disks):
 
         for new_disk in new_disks:
             if new_disk not in existing_disks:
-                ## It is probably better not to bother differentiating between HDD and SSD disks since measured bandwidth will be used to differentiate them
-                new_disk_name = "new_{0}".format(disk_id)
+                new_disk_name = "disk_{0}".format(disk_id)
                 added_disks[host][new_disk_name] = {}
                 added_disks[host][new_disk_name]['path'] = new_disk
                 disk_id += 1

@@ -6,7 +6,7 @@ import json
 from serverlessyarn_utils.web_utils import web_request
 from serverlessyarn_utils.manage_inventory import AnsibleYamlInventory
 
-# usage example: add_disks_to_hosts.py {"host0":{"new_0":{"path":"$HOME/new_0"}}} config/config.yml
+# usage example: add_disks_to_hosts.py {"host0":{"disk_1":{"path":"$HOME/disk1"}}} config/config.yml
 
 if __name__ == "__main__":
 
@@ -48,12 +48,8 @@ if __name__ == "__main__":
                 new_disk['free_write'] = disks[disk]['write_bw']
                 new_disk['load'] = 0
 
-                ## TODO: eventually remove the 'type' attribute, since we can differentiate disks by their bandwidth
-                if   "ssd" in disk: new_disk['type'] = "SSD"
-                elif "hdd" in disk: new_disk['type'] = "HDD"
-                elif "lvm" in disk: new_disk['type'] = "LVM"
-                elif "new" in disk: new_disk['type'] = "SSD"
-                else: raise Exception("Disk {0} has an invalid type".format(disk))
+                ## Disks are differentiated by their measured bandwidth; 'type' only identifies the managed LVM
+                new_disk['type'] = "LVM" if "lvm" in disk else "regular"
 
                 put_field_data['resources']["disks"].append(new_disk)
 

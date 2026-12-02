@@ -99,13 +99,10 @@ def processAddHost(request, url, **kwargs):
     # disks
     disk_info = {}
     if settings.PLATFORM_CONFIG['disk_capabilities'] and settings.PLATFORM_CONFIG['disk_scaling']:
-        disk_info['hdd_disks'] = int(request.POST['hdd_disks'])
-        disk_info['ssd_disks'] = int(request.POST['ssd_disks'])
+        disk_info['disks'] = int(request.POST['disks'])
         disk_info['create_lvm'] = eval(request.POST['create_lvm'])
-        if 'hdd_disks_path_list' in request.POST: disk_info['hdd_disks_path_list'] = request.POST['hdd_disks_path_list'].split(',')
-        else: disk_info['hdd_disks_path_list']=[]
-        if 'ssd_disks_path_list' in request.POST: disk_info['ssd_disks_path_list'] = request.POST['ssd_disks_path_list'].split(',')
-        else: disk_info['ssd_disks_path_list']=[]
+        if 'disks_path_list' in request.POST: disk_info['disks_path_list'] = request.POST['disks_path_list'].split(',')
+        else: disk_info['disks_path_list']=[]
         if disk_info['create_lvm']: disk_info['lvm_path'] = request.POST['lvm_path']
         else: disk_info['lvm_path'] = ""
 

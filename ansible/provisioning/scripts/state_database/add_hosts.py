@@ -16,7 +16,7 @@ base_host_to_API = dict(
     resources = dict()
 )
 
-# usage example: add_hosts.py host0 {'cpu': 4, 'mem': 4096, 'energy': 200} {'ssd_0':{'path':'$HOME/ssd','read_bw':500,'write_bw':400},'hdd_0':{'path':'$HOME/hdd','read_bw':150,'write_bw':100}} config/config.yml
+# usage example: add_hosts.py host0 {'cpu': 4, 'mem': 4096, 'energy': 200} {'disk_0':{'path':'$HOME/disk0','read_bw':500,'write_bw':400},'disk_1':{'path':'$HOME/disk1','read_bw':150,'write_bw':100}} config/config.yml
 
 if __name__ == "__main__":
 
@@ -67,10 +67,7 @@ if __name__ == "__main__":
                     new_disk['max_write']  = disks[disk]['write_bw']
                     new_disk['free_write'] = disks[disk]['write_bw']
                     new_disk['load'] = 0
-                    if   "ssd" in disk: new_disk['type'] = "SSD"
-                    elif "hdd" in disk: new_disk['type'] = "HDD"
-                    elif "lvm" in disk: new_disk['type'] = "LVM"
-                    else: raise Exception("Disk {0} has an invalid type".format(disk))
+                    new_disk['type'] = "LVM" if "lvm" in disk else "regular"
                     put_field_data['resources']["disks"].append(new_disk)
 
         error_message = "Error adding host {0}".format(new_host)

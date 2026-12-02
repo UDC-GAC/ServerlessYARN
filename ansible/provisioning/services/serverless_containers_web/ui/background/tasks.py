@@ -684,7 +684,7 @@ def start_app_task(self, assignation_requirements, url, app, app_files, containe
 @shared_task
 def setup_containers_network_task(url, app, app_containers, new_containers):
     # Setup networks for a group of containers belonging to the same app
-    # app_containers example = [{'container_name':'host1-cont0','host':'host1','cpu_max':200,'disk':'ssd_0',...},{'container_name':'host2-cont0','host':'host2',...}]
+    # app_containers example = [{'container_name':'host1-cont0','host':'host1','cpu_max':200,'disk':'disk_0',...},{'container_name':'host2-cont0','host':'host2',...}]
     formatted_app_containers = str(app_containers).replace(' ', '')
     run_playbooks.setup_network_on_containers(list(new_containers.keys()), formatted_app_containers, app)
 

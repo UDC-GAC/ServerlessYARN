@@ -16,10 +16,8 @@ def create_resource_dict(config):
         'mem': config['memory_per_host'],
         'energy': config['energy_per_host'] if config['power_budgeting'] else None,
         'disks': get_disks_dict(
-                hdd_disks=config['hdd_disks_per_host'],
-                hdd_disks_path_list=config['hdd_disks_path_list'].split(","),
-                ssd_disks=config['ssd_disks_per_host'],
-                ssd_disks_path_list=config['ssd_disks_path_list'].split(","),
+                disks=config['disks_per_host'],
+                disks_path_list=config['disks_path_list'].split(","),
                 create_lvm=config['create_lvm'],
                 lvm_path=config['lvm_path']
             ) if config['disk_capabilities'] else {},

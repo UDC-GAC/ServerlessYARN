@@ -360,18 +360,11 @@ class AddHostForm(forms.Form):
     energy_max = common_fields['energy_max']
     energy_max.label = "Energy"
 
-    hdd_disks = forms.IntegerField(label= "HDD disks",
+    disks = forms.IntegerField(label= "Disks",
             initial = 0,
             required=True
             )
-    hdd_disks_path_list = forms.CharField(label= "HDD disks path list",
-            required=False
-            )
-    ssd_disks = forms.IntegerField(label= "SDD disks",
-            initial = 0,
-            required=True
-            )
-    ssd_disks_path_list = forms.CharField(label= "SSD disks path list",
+    disks_path_list = forms.CharField(label= "Disks path list",
             required=False
             )
     create_lvm = forms.ChoiceField(label="Create LVM",
@@ -406,10 +399,8 @@ class AddHostForm(forms.Form):
 
         if config['power_budgeting']: self.helper.layout.append(Field('energy_max'))
         if config['disk_capabilities'] and config['disk_scaling']:
-            self.helper.layout.append(Field('hdd_disks'))
-            self.helper.layout.append(Field('hdd_disks_path_list'))
-            self.helper.layout.append(Field('ssd_disks'))
-            self.helper.layout.append(Field('ssd_disks_path_list'))
+            self.helper.layout.append(Field('disks'))
+            self.helper.layout.append(Field('disks_path_list'))
             self.helper.layout.append(Field('create_lvm'))
             self.helper.layout.append(Field('lvm_path'))
 

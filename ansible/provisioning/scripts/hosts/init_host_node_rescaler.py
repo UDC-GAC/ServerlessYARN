@@ -9,7 +9,7 @@ import yaml
 import src.StateDatabase.couchdb as couchDB
 from serverlessyarn_utils.web_utils import web_request
 
-# usage example: init_host_node_rescaler.py host1,host2 [{'container_name': 'host1-cont0', 'host': 'host1', 'cpu_max': 200, 'cpu_min': 50, 'mem_max': 2048, 'mem_min': 1024, 'disk': 'ssd_0', 'disk_path': '$HOME/ssd', 'disk_max': 200, 'disk_min': 50, 'energy_max': 100, 'energy_min': 30}, {'container_name': 'host1-cont1'...}] ['cpu','mem','disk','energy']
+# usage example: init_host_node_rescaler.py host1,host2 [{'container_name': 'host1-cont0', 'host': 'host1', 'cpu_max': 200, 'cpu_min': 50, 'mem_max': 2048, 'mem_min': 1024, 'disk': 'disk_0', 'disk_path': '$HOME/disk0', 'disk_max': 200, 'disk_min': 50, 'energy_max': 100, 'energy_min': 30}, {'container_name': 'host1-cont1'...}] ['cpu','mem','disk','energy']
 
 DEFAULT_NODE_RESCALER_PORT = 8000
 COUCHDB_INIT_TRIES = 10
