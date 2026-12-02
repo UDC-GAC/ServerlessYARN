@@ -4,41 +4,75 @@ from django.conf import settings
 from serverlessyarn_utils.manage_inventory import AnsibleYamlInventory
 
 
-def getFreestDisk(host, requested_read_bw, requested_write_bw):
+## Criteria to select the disk assigned to a container (set through the 'disk_allocation_strategy' parameter in the disk config):
+##   - bandwidth: disk with the most combined free bandwidth
+##   - load: disk used by the fewest containers (i.e., lowest 'load')
+##   - occupancy: disk with the lowest ratio of consumed to maximum combined bandwidth
+DISK_ALLOCATION_STRATEGIES = ["bandwidth", "load", "occupancy"]
+DEFAULT_DISK_ALLOCATION_STRATEGY = "bandwidth"
 
-    freest_disk = None
 
-    ## Based on Bandwidth
-    current_max_bw = -1
+def getDiskAllocationStrategy():
+    return settings.PLATFORM_CONFIG.get('disk_allocation_strategy', DEFAULT_DISK_ALLOCATION_STRATEGY)
 
-    if 'disks' in host['resources']:
-        for disk_name in host['resources']['disks']:
 
-            disk = host['resources']['disks'][disk_name]
+def getDiskCombinedBw(disk):
+    """
+    Returns the combined (read + write) free and maximum bandwidth of a disk.
+    """
+    consumed_read = disk["max_read"] - disk["free_read"]
+    consumed_write = disk["max_write"] - disk["free_write"]
+    total_max = max(disk["max_read"], disk["max_write"])
+    total_free = total_max - consumed_read - consumed_write
+    return total_free, total_max
 
-            ## Get combined free bandwidth
-            consumed_read = disk["max_read"] - disk["free_read"]
-            consumed_write = disk["max_write"] - disk["free_write"]
-            total_max = max(disk["max_read"],disk["max_write"])
-            total_free = total_max - consumed_read - consumed_write
 
-            if (
-                disk["free_read"] < requested_read_bw or
-                disk["free_write"] < requested_write_bw or
-                total_free < requested_read_bw + requested_write_bw
-            ):
-                continue
+def getDiskScore(disk, disk_strategy):
+    """
+    Returns a sortable score of a disk according to the disk allocation strategy, where lower scores are preferred. The criteria
+    not used as the main one by the strategy are kept as tie-breakers.
+    """
+    total_free, total_max = getDiskCombinedBw(disk)
+    load = disk.get("load", 0)
 
-            ## TODO: consider if it is better to assign a disk with no containers but low bandwidth or a contended disk with high bw
-            if total_free == total_max:
-                freest_disk = disk_name
-                break
+    if disk_strategy == "bandwidth":
+        return (-total_free, load)
+    if disk_strategy == "load":
+        return (load, -total_free)
+    if disk_strategy == "occupancy":
+        occupancy = 1 - (total_free / total_max) if total_max > 0 else 1
+        return (occupancy, load, -total_free)
 
-            if current_max_bw == -1 or total_free > current_max_bw:
-                current_max_bw = total_free
-                freest_disk = disk_name
+    raise ValueError(f"Disk allocation strategy {disk_strategy} not supported. Try one of {DISK_ALLOCATION_STRATEGIES}")
 
-    return freest_disk
+
+def getBestDisk(host, requested_read_bw, requested_write_bw, disk_strategy=DEFAULT_DISK_ALLOCATION_STRATEGY):
+    """
+    Returns the name and score (see getDiskScore) of the best disk of 'host' according to the disk allocation strategy, only considering
+    disks with enough free read, write and combined bandwidth to fit the requested bandwidth. Returns (None, None) if no disk fits it.
+    Ties are broken by disk name to get a deterministic choice.
+    """
+    best_disk, best_score = None, None
+
+    for disk_name, disk in host['resources'].get('disks', {}).items():
+        total_free, _ = getDiskCombinedBw(disk)
+        if (
+            disk["free_read"] < requested_read_bw or
+            disk["free_write"] < requested_write_bw or
+            total_free < requested_read_bw + requested_write_bw
+        ):
+            continue
+
+        score = getDiskScore(disk, disk_strategy)
+        if best_disk is None or (score, disk_name) < (best_score, best_disk):
+            best_disk, best_score = disk_name, score
+
+    return best_disk, best_score
+
+
+def getFreestDisk(host, requested_read_bw, requested_write_bw, disk_strategy=DEFAULT_DISK_ALLOCATION_STRATEGY):
+    best_disk, _ = getBestDisk(host, requested_read_bw, requested_write_bw, disk_strategy)
+    return best_disk
 
 
 def getDisksRoundRobin(host, number_of_containers, requested_read_bw, requested_write_bw):
@@ -46,9 +80,8 @@ def getDisksRoundRobin(host, number_of_containers, requested_read_bw, requested_
     Assigns a disk to each one of the 'number_of_containers' containers to be deployed on 'host', distributing them cyclically
     (round-robin) among all the host disks. Each disk is only assigned to a container if it still has enough free read, write
     and combined bandwidth to fit the container's requested bandwidth (taking into account the containers already assigned to
-    it in this same distribution). Disks are visited starting from the freest one (based on combined free bandwidth), so a single
-    container is placed on the same disk getFreestDisk would choose. Disks without enough bandwidth are skipped, so the cycle
-    continues with the remaining disks.
+    it in this same distribution). Disks are visited starting from the freest one (based on combined free bandwidth). Disks without
+    enough bandwidth are skipped, so the cycle continues with the remaining disks.
 
     Returns a list with the disk name assigned to each container (in order), or None if some container cannot fit in any disk.
     """
@@ -102,10 +135,16 @@ def getDisksRoundRobin(host, number_of_containers, requested_read_bw, requested_
     return assigned_disks
 
 
-def getFreestHost(hosts, container_resources, check_disks, check_energy, limit_key="min"):
-
+def getFreestHost(hosts, container_resources, check_disks, check_energy, limit_key="min", disk_strategy=DEFAULT_DISK_ALLOCATION_STRATEGY):
+    """
+    Returns the host that best fits the container among the ones with enough free resources. If energy is checked, the host
+    with the lowest energy usage is selected. Otherwise, if disks are checked, the host is selected based on the disk that would be
+    assigned to the container (see getBestDisk), i.e., the host holding the best disk according to the disk allocation strategy.
+    Ties are broken by the order of hosts in the list.
+    """
     freest_host = None
     current_min = -1
+    best_disk_score = None
     for host in hosts:
 
         # Check cpu and mem space
@@ -126,38 +165,13 @@ def getFreestHost(hosts, container_resources, check_disks, check_energy, limit_k
                 freest_host = host
             continue
 
-        # Check that there is at least one suitable disk
-        if getFreestDisk(host, container_resources[f'disk_read_{limit_key}'], container_resources[f'disk_write_{limit_key}']) is None:
+        # Get the disk that would be assigned to the container on this host (if any)
+        best_disk, disk_score = getBestDisk(host, container_resources[f'disk_read_{limit_key}'], container_resources[f'disk_write_{limit_key}'], disk_strategy)
+        if best_disk is None:
             continue
 
-        # Get disk usage percentage
-        host_disk_free = 0
-        host_disk_max = 0
-
-        ## Based on bandwidth
-        ## TODO: consider if it is better to assign a disk with no containers but low bandwidth or a contended disk with high bw
-        if 'disks' in host['resources']:
-            for disk_name in host['resources']['disks']:
-                disk = host['resources']['disks'][disk_name]
-                consumed_read = disk["max_read"] - disk["free_read"]
-                consumed_write = disk["max_write"] - disk["free_write"]
-                disk_max = max(disk["max_read"], disk["max_write"])
-                disk_free = disk_max - consumed_read - consumed_write
-
-                host_disk_max += disk_max
-                host_disk_free += disk_free
-
-        if host_disk_max == 0:
-            continue
-
-        host_disk_usage = 1 - (host_disk_free / host_disk_max)
-
-        if host_disk_usage == 0:
-            freest_host = host
-            break
-
-        if current_min == -1 or host_disk_usage < current_min:
-            current_min = host_disk_usage
+        if best_disk_score is None or disk_score < best_disk_score:
+            best_disk_score = disk_score
             freest_host = host
 
     return freest_host
@@ -200,8 +214,8 @@ def containersNotAllocated(containers_to_allocate):
     return sum([num for _, num in containers_to_allocate.items()])
 
 
-def assign_freest_disk(host, container, disk_assignation, limit_key):
-    host_disk = getFreestDisk(host, container[f'disk_read_{limit_key}'], container[f'disk_write_{limit_key}'])
+def assign_freest_disk(host, container, disk_assignation, limit_key, disk_strategy=DEFAULT_DISK_ALLOCATION_STRATEGY):
+    host_disk = getFreestDisk(host, container[f'disk_read_{limit_key}'], container[f'disk_write_{limit_key}'], disk_strategy)
     if host_disk is None:
         return False
 
@@ -214,6 +228,7 @@ def assign_freest_disk(host, container, disk_assignation, limit_key):
     # Update host for consequent operations
     host['resources']['disks'][host_disk]['free_read'] -= container[f'disk_read_{limit_key}']
     host['resources']['disks'][host_disk]['free_write'] -= container[f'disk_write_{limit_key}']
+    host['resources']['disks'][host_disk]['load'] = host['resources']['disks'][host_disk].get('load', 0) + 1
 
     return True
 
@@ -255,7 +270,7 @@ def assign_fill_up(hosts, containers_to_allocate, container_resources, assignati
                             break
 
 
-def assign_cyclic(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key):
+def assign_cyclic(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, disk_strategy=DEFAULT_DISK_ALLOCATION_STRATEGY):
     """
     Distributes containers one by one across all available hosts in a round-robin fashion. Iterates through the list of available hosts,
     assigning only one container to each host per round, provided the host meets the container's minimum resource requirements (cpu_min, mem_min).
@@ -286,7 +301,7 @@ def assign_cyclic(hosts, containers_to_allocate, container_resources, assignatio
 
                     if available_resources:
                         if container_type != "master" and check_disks:
-                            if not assign_freest_disk(host, container_resources[container_type], disk_assignation, limit_key):
+                            if not assign_freest_disk(host, container_resources[container_type], disk_assignation, limit_key, disk_strategy):
                                 break
                         host['resources']['cpu']['free'] -= container_resources[container_type][f'cpu_{limit_key}']
                         host['resources']['mem']['free'] -= container_resources[container_type][f'mem_{limit_key}']
@@ -303,7 +318,7 @@ def assign_cyclic(hosts, containers_to_allocate, container_resources, assignatio
         available_hosts = next_round_hosts
 
 
-def assign_best_effort(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key):
+def assign_best_effort(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, disk_strategy=DEFAULT_DISK_ALLOCATION_STRATEGY):
     """
     Prioritizes placing each container on the most suitable host available at that moment. In each step, the algorithm identifies a
     container to be allocated (starting with 'bigger', then 'regular', etc.) and the "freest" host that can fit the container's minimum
@@ -315,11 +330,11 @@ def assign_best_effort(hosts, containers_to_allocate, container_resources, assig
         container_allocated = False
         for container_type in ['bigger', 'regular', 'smaller', 'master']:
             if containers_to_allocate[container_type] > 0:
-                freest_host = getFreestHost(hosts, container_resources[container_type], container_type != 'master' and check_disks, check_energy, limit_key)
+                freest_host = getFreestHost(hosts, container_resources[container_type], container_type != 'master' and check_disks, check_energy, limit_key, disk_strategy)
                 if freest_host is None:
                     break
                 if container_type != 'master' and check_disks:
-                    if not assign_freest_disk(freest_host, container_resources[container_type], disk_assignation, limit_key):
+                    if not assign_freest_disk(freest_host, container_resources[container_type], disk_assignation, limit_key, disk_strategy):
                         break
                 if check_energy:
                     freest_host['resources']['energy']['free'] -= container_resources[container_type][f'energy_{limit_key}']
@@ -334,7 +349,7 @@ def assign_best_effort(hosts, containers_to_allocate, container_resources, assig
             break
 
 
-def assign_data_locality(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, locality_scores):
+def assign_data_locality(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, locality_scores, disk_strategy=DEFAULT_DISK_ALLOCATION_STRATEGY):
     """
     Places worker containers as close as possible to the data they will read from the global HDFS. Each host has a locality score
     (e.g., bytes of the input data stored on that host), and workers are distributed among the hosts with a positive score
@@ -364,7 +379,7 @@ def assign_data_locality(hosts, containers_to_allocate, container_resources, ass
                 break
 
             best_host = max(candidate_hosts, key=lambda h: locality_scores[h['name']] / (allocated_workers[h['name']] + 1))
-            if check_disks and not assign_freest_disk(best_host, container_resources[container_type], disk_assignation, limit_key):
+            if check_disks and not assign_freest_disk(best_host, container_resources[container_type], disk_assignation, limit_key, disk_strategy):
                 break
             if check_energy:
                 best_host['resources']['energy']['free'] -= container_resources[container_type][f'energy_{limit_key}']
@@ -376,7 +391,7 @@ def assign_data_locality(hosts, containers_to_allocate, container_resources, ass
 
     # Allocate the remaining containers (if any) and the 'master' container
     sorted_hosts = sorted(hosts, key=lambda h: locality_scores.get(h['name'], 0))
-    assign_best_effort(sorted_hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key)
+    assign_best_effort(sorted_hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, disk_strategy)
 
 
 def getContainerAssignationForApp(assignation_policy, allow_oversubscription, hosts, number_of_containers, container_resources, app_name, locality_scores=None):
@@ -387,6 +402,11 @@ def getContainerAssignationForApp(assignation_policy, allow_oversubscription, ho
     limit_key = "min" if allow_oversubscription else "max"
     check_disks = settings.PLATFORM_CONFIG['disk_capabilities'] and settings.PLATFORM_CONFIG['disk_scaling']
     check_energy = settings.PLATFORM_CONFIG['power_budgeting']
+    # Criterion to select the disk of each container (not used by the Fill-up policy)
+    disk_strategy = getDiskAllocationStrategy()
+    if check_disks and disk_strategy not in DISK_ALLOCATION_STRATEGIES:
+        error = f"Disk allocation strategy {disk_strategy} not supported. Try one of {DISK_ALLOCATION_STRATEGIES}"
+        return new_containers, disk_assignation, error
     containers_to_allocate = {
         "bigger": 1 if "bigger" in container_resources else 0,
         "smaller": 1 if "smaller" in container_resources else 0,
@@ -431,11 +451,11 @@ def getContainerAssignationForApp(assignation_policy, allow_oversubscription, ho
     if assignation_policy == "Fill-up":
         assign_fill_up(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key)
     elif assignation_policy == "Cyclic":
-        assign_cyclic(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key)
+        assign_cyclic(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, disk_strategy)
     elif assignation_policy == "Best-effort":
-        assign_best_effort(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key)
+        assign_best_effort(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, disk_strategy)
     elif assignation_policy == "Data-locality":
-        assign_data_locality(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, locality_scores or {})
+        assign_data_locality(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, locality_scores or {}, disk_strategy)
     else:
         error = f"Assignation policy {assignation_policy} not supported. Try one of [Fill-up, Cyclic, Best-effort, Data-locality]"
         return new_containers, disk_assignation, error

@@ -2,6 +2,12 @@
 disk_capabilities: no # "yes" to allow disk capabilities, such as Logical Volumes creation
 disk_scaling: no # "yes" to allow disk bandwidth scaling (only relevant when using disk capabilities)
 
+# Criterion to select the disk assigned to each new container (only relevant when using disk scaling; not used by the Fill-up policy):
+## "bandwidth" (disk with the most free bandwidth)
+## "load" (disk used by the fewest containers)
+## "occupancy" (disk with the lowest ratio of used to maximum bandwidth)
+disk_allocation_strategy: load
+
 ## Benchmarks
 prompt_disk_benchmark: "{{ virtual_mode }}" # "yes" to prompt for confirmation before actually running a benchmark on the hosts' disks
 
