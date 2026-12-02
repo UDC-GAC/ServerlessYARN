@@ -101,8 +101,6 @@
       tags: install_apptainer
 
     - import_tasks: "{{ install_tasks }}/serverless_containers_setup.yml"
-    - import_tasks: "{{ install_tasks }}/metrics_feeder_setup.yml" # can be removed if an LXC container image is created
-      when: "container_engine == 'lxc'"
 
     - import_tasks: "{{ install_tasks }}/lxd_setup.yml"
       when: "virtual_mode and container_engine == 'lxc'"

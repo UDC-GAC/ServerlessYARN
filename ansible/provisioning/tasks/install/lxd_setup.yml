@@ -1,24 +1,6 @@
 
+## Note: atop and the rest of container dependencies are installed within the LXC image (see templates/images/lxc_container.sh)
 - name: Install lxd
   package:
     name: lxd
     state: latest
-  
-# Install atop on host in order to get binary
-- name: Install atop on host
-  package: 
-    name: atop
-    state: latest
-
-## It may not be interesting to stop atop in case it was running as a normal basis
-- name: Stop atop on host
-  become: true
-  service: 
-    name: atop 
-    state: stopped 
-
-- name: Stop atopacct on host
-  become: true
-  service: 
-    name: atopacct 
-    state: stopped 

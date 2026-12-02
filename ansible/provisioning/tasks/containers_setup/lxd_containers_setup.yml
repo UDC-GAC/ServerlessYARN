@@ -9,7 +9,7 @@
 
 ## Add certificate to trust store
 - name: Check if certificate already added to trust store
-  shell: lxc config trust list -f csv | wc -l  
+  shell: lxc config trust list -f csv | wc -l
   register: lxc_trust_output
 
 - name: Setup lxd (1)
@@ -32,6 +32,167 @@
   shell: lxd init --auto
 
 
+## LXC image creation
+## The image is defined in templates/images/lxc_container.sh, a setup script that is run inside a temporary builder container
+## launched from 'lxc_base_image', which is then published as a local image ('lxc_image_alias') on each node's LXD daemon
+## The image is only rebuilt when its build inputs (setup script, BDWatchdog source and base image) change, which is tracked
+## by storing a hash of the inputs as an image property ('build_hash')
+## A rebuild can be forced with '-e force_image_rebuild=lxc_base' (or 'all')
+- name: Set LXC image variables
+  set_fact:
+    lxc_base_image: "ubuntu:20.04"
+    lxc_image_alias: serverlessyarn-base
+    lxc_image_build_dir: "{{ images_build_dir }}/lxc_base"
+    lxc_bdwatchdog_path: /opt/BDWatchdog # BDWatchdog path inside containers
+
+- name: LXC image creation
+  vars:
+    builder_container: "{{ lxc_image_alias }}-builder"
+    bdwatchdog_build_path: "{{ lxc_image_build_dir }}/BDWatchdog"
+    bdwatchdog_templated_files: # templated below, excluded from the copy to avoid overwriting them on each run
+      - MetricsFeeder/scripts/run_atop_stream.sh
+      - MetricsFeeder/scripts/run_atop_stream_with_java_translation.sh
+      - services_config.yml
+    ## Rebuild decision (these are evaluated lazily, once 'lxc_image_info' and 'lxc_image_hash' are registered below)
+    lxc_image_exists: "{{ lxc_image_info.rc == 0 }}"
+    lxc_image_force_rebuild: "{{ 'lxc_base' in force_image_rebuild_list or 'all' in force_image_rebuild_list }}"
+    lxc_image_needs_rebuild: >-
+      {{ not (lxc_image_exists | bool) or (lxc_image_force_rebuild | bool)
+         or ((lxc_image_info.stdout | from_yaml).properties.build_hash | default('')) != lxc_image_hash.stdout }}
+  block:
+    ## Stage all the build inputs in the node
+    - name: Create LXC image build directory
+      file:
+        path: "{{ lxc_image_build_dir }}"
+        state: directory
+
+    - name: Copy BDWatchdog source for LXC image build
+      synchronize:
+        src: "{{ externals_dir }}/{{ bdwatchdog_repo }}/"
+        dest: "{{ bdwatchdog_build_path }}/"
+        recursive: true
+        delete: true
+        rsync_opts: "{{ ['--exclude=.git'] + (bdwatchdog_templated_files | map('regex_replace', '^', '--exclude=/') | list) }}"
+
+    - name: Copy BDWatchdog atop scripts to BDWatchdog source dir
+      template:
+        src: "{{ templates_dir }}/services/bdwatchdog/{{ file }}"
+        dest: "{{ bdwatchdog_build_path }}/MetricsFeeder/scripts/{{ file }}"
+      loop:
+        - run_atop_stream.sh
+        - run_atop_stream_with_java_translation.sh
+      loop_control:
+        loop_var: file
+
+    ## NOTE: this task hardcodes the OpenTSDB url to the current server IP
+    ## If an image with an outdated url exists, the image will be rebuild, as its hash will not match with the current installation
+    ## However, a better approach would be to use a DNS service, as in the Apptainer counterpart
+    - name: Copy BDWatchdog services config to BDWatchdog source dir
+      template:
+        src: "{{ templates_dir }}/services/bdwatchdog/services_config.yml"
+        dest: "{{ bdwatchdog_build_path }}/services_config.yml"
+
+    - name: Copy LXC image definition script
+      template:
+        src: "{{ templates_dir }}/images/lxc_container.sh"
+        dest: "{{ lxc_image_build_dir }}/lxc_container.sh"
+
+    ## Decide whether the image must be built
+    - name: Compute LXC image build inputs hash
+      shell: |
+        set -o pipefail
+        { echo "{{ lxc_base_image }}"
+          find . -type f -not -path '*/.git/*' -not -path '*/__pycache__/*' -not -name '*.pyc' -print0 \
+            | LC_ALL=C sort -z | xargs -0 sha256sum
+        } | sha256sum | cut -d ' ' -f 1
+      args:
+        chdir: "{{ lxc_image_build_dir }}"
+        executable: /bin/bash
+      register: lxc_image_hash
+      changed_when: false
+
+    - name: Get current LXC image info
+      shell: "lxc image show {{ lxc_image_alias }}"
+      args:
+        executable: /bin/bash
+      register: lxc_image_info
+      changed_when: false
+      failed_when: false
+
+    - name: Show LXC image status
+      debug:
+        msg: >-
+          {{ 'Image not found, it will be built' if not (lxc_image_exists | bool)
+             else 'Image rebuild forced' if (lxc_image_force_rebuild | bool)
+             else 'Build inputs changed, image will be rebuilt' if (lxc_image_needs_rebuild | bool)
+             else 'Image is up to date' }}
+
+    - name: Build LXC image
+      when: lxc_image_needs_rebuild | bool
+      block:
+        - name: Remove leftover builder container
+          shell: "lxc delete --force {{ builder_container }}"
+          args:
+            executable: /bin/bash
+          failed_when: false
+
+        - name: Launch builder container
+          shell: "lxc launch {{ lxc_base_image }} {{ builder_container }}"
+          args:
+            executable: /bin/bash
+
+        ## cloud-init may be running apt in the background right after the first boot
+        - name: Wait for builder container to be ready
+          shell: |
+            lxc exec {{ builder_container }} -- bash -c '
+              if command -v cloud-init > /dev/null; then cloud-init status --wait > /dev/null || true; fi
+              for i in $(seq 60); do getent hosts archive.ubuntu.com > /dev/null && exit 0; sleep 2; done
+              echo "No network connectivity in builder container" >&2; exit 1'
+          args:
+            executable: /bin/bash
+
+        - name: Copy BDWatchdog to builder container
+          shell: "lxc file push -r -p {{ bdwatchdog_build_path }} {{ builder_container }}{{ lxc_bdwatchdog_path | dirname }}/"
+          args:
+            executable: /bin/bash
+
+        - name: Copy image definition script to builder container
+          shell: "lxc file push {{ lxc_image_build_dir }}/lxc_container.sh {{ builder_container }}/tmp/lxc_container.sh"
+          args:
+            executable: /bin/bash
+
+        - name: Run image definition script in builder container
+          shell: "lxc exec {{ builder_container }} -- bash -c 'bash /tmp/lxc_container.sh && rm -f /tmp/lxc_container.sh'"
+          args:
+            executable: /bin/bash
+
+        - name: Stop builder container
+          shell: "lxc stop {{ builder_container }}"
+          args:
+            executable: /bin/bash
+
+        - name: Remove previous LXC image
+          when: lxc_image_exists | bool
+          shell: "lxc image delete {{ lxc_image_alias }}"
+          args:
+            executable: /bin/bash
+
+        - name: Publish LXC image
+          shell: >-
+            lxc publish {{ builder_container }} --alias {{ lxc_image_alias }}
+            build_hash={{ lxc_image_hash.stdout }}
+            description="ServerlessYARN base image ({{ lxc_base_image }})"
+          args:
+            executable: /bin/bash
+
+      always:
+        - name: Remove builder container
+          shell: "lxc delete --force {{ builder_container }}"
+          args:
+            executable: /bin/bash
+          failed_when: false
+
+
 ## Start containers
 - name: Check lxc containers status
   shell: lxc list -f csv 
@@ -40,7 +201,7 @@
     executable: /bin/bash
 
 - name: Init lxc containers
-  shell: lxc init ubuntu:20.04 {{ item }}
+  shell: "lxc init {{ lxc_image_alias }} {{ item }}"
   when: "item not in lxc_list_output.stdout"
   loop: "{{ hostvars[inventory_hostname].containers }}"
 
@@ -57,49 +218,14 @@
   when: "'STOPPED' in item.stdout"
   with_items: "{{ lxc_list_output.results }}"
 
-## TODO: create lxd image to avoid repeating the following steps on every new container
-## Send metrics  
-- name: Atop executable check in lxc containers
-  shell: lxc exec {{ item }} -- sudo bash -c "ls /usr/bin/atop"
-  register: ls_output
-  failed_when: false
-  loop: "{{ hostvars[inventory_hostname].containers }}"
-
-- name: Copy atop executable to containers
-  shell: lxc file push /usr/bin/atop {{ item.item }}/usr/bin/
-  when: "'atop' not in item.stdout"
-  args:
-    executable: /bin/bash
-  with_items: "{{ ls_output.results }}"
-
-- name: Create installation directory in containers
-  shell: lxc exec {{ item }} -- sudo bash -c "mkdir -p {{ installation_path }}"
-  args:
-    chdir: "{{ installation_path }}"
-    executable: /bin/bash
-  loop: "{{ hostvars[inventory_hostname].containers }}"
-
-- name: Copy BDWatchdog to containers
-  shell: "lxc file push -r BDWatchdog/ {{ item }}{{ installation_path }}"
-  args:
-    chdir: "{{ installation_path }}"
-    executable: /bin/bash
-  loop: "{{ hostvars[inventory_hostname].containers }}"
-
-- name: Install requirements in containers
-  shell: lxc exec {{ item }} -- sudo bash -c "apt-get -y update &&
-    apt-get install -y --no-install-recommends python3-pip &&
-    cd {{ bdwatchdog_path }}/MetricsFeeder &&
-    pip3 install -r requirements.txt"
-  loop: "{{ hostvars[inventory_hostname].containers }}" 
-
+## Send metrics (atop and BDWatchdog are already installed in the image)
 - name: Tmux session check in containers
-  shell: lxc exec {{ item }} -- sudo bash -c "tmux ls"
+  shell: lxc exec {{ item }} -- bash -c "tmux ls"
   register: tmux_output
   loop: "{{ hostvars[inventory_hostname].containers }}"
   failed_when: false
 
 - name: Start sending metrics to opentsdb
-  shell: lxc exec {{ item.item }} -- sudo bash -c "cd {{ bdwatchdog_path }}/MetricsFeeder && bash scripts/run_atop_stream_tmux.sh"
+  shell: lxc exec {{ item.item }} -- bash -c "cd {{ lxc_bdwatchdog_path }}/MetricsFeeder && bash scripts/run_atop_stream_tmux.sh"
   when: "'ATOP' not in item.stdout"
   with_items: "{{ tmux_output.results }}"

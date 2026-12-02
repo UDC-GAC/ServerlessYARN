@@ -2,6 +2,9 @@
 virtual_mode: yes
 
 ## Currently supported container engines: lxc, apptainer
+# WARNING: LXC support is outdated and NOT fully supported, use it with care
+#   Apptainer is the recommended (and fully supported) container engine
+#   With LXC, many platform features may not work as expected or may not be available at all (e.g., app images, disk scaling, Big Data apps, ...)
 container_engine: apptainer
 singularity_command_alias: apptainer # singularity or apptainer (only relevant when using apptainer as container engine)
 

@@ -21,24 +21,29 @@ fi
 
 ## Colors used to print
 LIGHT_CYAN="\e[38;5;81m"
+YELLOW="\e[1;33m"
 RESET="\e[0m"
 BANNER_COLOR=${LIGHT_CYAN}
+WARNING_COLOR=${YELLOW}
 
 print_usage ()
 {
     echo "Usage: $arg0 [-h --> print usage for help] \\"
     echo "       $blnk [-s --> skip inventory load]  \\"
-    echo "       $blnk [-d --> reset disks]" # reset disks in order to re-benchmark their performance (requires not skipping inventory load)
+    echo "       $blnk [-d --> reset disks]  \\" # reset disks in order to re-benchmark their performance (requires not skipping inventory load)
+    echo "       $blnk [-y --> assume yes on confirmation prompts]" # e.g., to continue with LXC as container engine in non-interactive runs
 }
 
 ## Script flags
 load_inventory_flag='true'
 reset_disks_flag='false'
+assume_yes_flag='false'
 
-while getopts 'shd' flag; do
+while getopts 'shdy' flag; do
   case "${flag}" in
     s) load_inventory_flag='false' ;;
     d) reset_disks_flag='true' ;;
+    y) assume_yes_flag='true' ;;
     h) print_usage
        exit 0 ;;
     *) print_usage
@@ -52,6 +57,49 @@ print_banner () {
     local edge=$(echo "$msg" | sed 's/./*/g')
 
     printf "${BANNER_COLOR}\n%s\n%s\n%s${RESET}\n" "$edge" "$msg" "$edge"
+}
+
+print_warning_banner () {
+    local msg="! [ServerlessYARN WARNING] $1 !"
+    local edge=$(echo "$msg" | sed 's/./!/g')
+
+    printf "${WARNING_COLOR}\n%s\n%s\n%s${RESET}\n" "$edge" "$msg" "$edge" >&2
+}
+
+## Asks the user for confirmation before continuing (exits if not confirmed)
+ask_confirmation () {
+    if [ "$assume_yes_flag" = true ]; then
+        echo "Continuing (-y flag provided)"
+        return 0
+    fi
+
+    if [ ! -t 0 ]; then
+        echo "No interactive terminal available to ask for confirmation, aborting (use -y to continue anyway)" >&2
+        exit 1
+    fi
+
+    local answer
+    read -r -p "$1 [y/N]: " answer
+    case "${answer}" in
+        [yY]|[yY][eE][sS]) ;;
+        *) echo "Aborting"
+           exit 1 ;;
+    esac
+}
+
+## LXC support is outdated, so the user must explicitly confirm its use
+check_container_engine ()
+{
+    local container_engine=$(sed -nE "s/^container_engine:[[:space:]]*['\"]?([^'\" #]+).*/\1/p" "${PROVISION_DIR}/config/config.yml")
+
+    if [ "${container_engine}" = "lxc" ]; then
+        print_warning_banner "LXC selected as container engine"
+        printf "${WARNING_COLOR}%s\n%s\n%s${RESET}\n" \
+            "LXC support is outdated and NOT fully supported, so it should be handled with care." \
+            "Many platform features may not work as expected or may not be available at all." \
+            "Apptainer is the recommended container engine (set 'container_engine: apptainer' in config/modules/01-general.yml)." >&2
+        ask_confirmation "Do you want to continue with LXC anyway?"
+    fi
 }
 
 install_prerequisites ()
@@ -157,6 +205,8 @@ install_prerequisites
 check_files_to_template
 
 setup_config
+
+check_container_engine
 
 # Check if load inventory flag is enabled
 if [ "$load_inventory_flag" = true ]
