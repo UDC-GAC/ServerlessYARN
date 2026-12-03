@@ -59,7 +59,7 @@
           benchmarks:
             - { inventory_label: read_bw,         size: 10m,  block_size: 1M, mode: read }      # seq  read
             - { inventory_label: write_bw,        size: 500m, block_size: 1M, mode: write }     # seq  write
-            # TODO: add support for random BW in ServerlessContainers
+            # TODO: add support for random BW in ServerlessContainers (see ServerlessIOScaling fork)
             # - { inventory_label: random_read_bw,  size: 10m,  block_size: 4k, mode: randread }  # rand read
             # - { inventory_label: random_write_bw, size: 500m, block_size: 4k, mode: randwrite } # rand write
 
