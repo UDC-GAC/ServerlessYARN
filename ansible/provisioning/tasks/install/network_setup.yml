@@ -53,6 +53,8 @@
     label: "Range: {{ rangeStart }} -- {{ rangeEnd }}"
 
 ## Setup routes
+# bridge and ptp require host routes to reach containers on other hosts, which needs root access to modify the routing table of the hosts
+# This is unlikely to be granted on a physical cluster, so routes are only set up in virtual mode (bridge and ptp are intended for testing purposes only)
 - name: Setup routes
   when: virtual_mode and (mode == 'bridge' or mode == 'ptp') and item.key != inventory_hostname
   shell: "ip route replace {{ item.value.subnet }} via {{ item.value.iface_ip }} dev {{ iface }}"
@@ -61,5 +63,3 @@
   with_dict: "{{ subnet_dict.stdout }}"
   loop_control:
     label: "Route {{ item.value.subnet }} via {{ item.value.iface_ip }} dev {{ iface }}"
-
-## TODO: check how to setup macvlan correctly, since it needs promiscuous mode on vagrant cluster but not on some clusters

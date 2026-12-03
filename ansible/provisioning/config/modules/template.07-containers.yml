@@ -28,8 +28,16 @@ disk_write_boundary: 10
 disk_write_boundary_type: "percentage_of_max"
 
 ## Container network configuration
-# host interface through which the containers of different nodes communicate with each other
+# Host interface through which the containers of different nodes communicate with each other
 iface: "{{ 'eth1' if virtual_mode else 'eno1' }}"
-# currently supported modes: bridge, ptp, macvlan, ipvlan
-mode: ipvlan
+# Network subnet shared by all containers
 subnet: 10.22.0.0/16
+# Network mode (based on CNI plugins)
+# currently supported modes: ipvlan, bridge, ptp
+#   ipvlan (recommended): containers communicate directly through "iface", so no additional host configuration is required
+#     An additional ptp network is attached to containers to allow communication with their host (e.g., to reach the internet)
+# WARNING: bridge and ptp should only be used for testing purposes in virtual mode
+#   They require setting up routes in each host to reach containers on other hosts, which needs root access to modify the hosts routing table
+#   Since this access is unlikely to be granted on a physical cluster, these routes are only set up in virtual mode
+#   Without virtual mode, containers on different hosts will not be able to communicate unless those routes are set up manually
+mode: ipvlan

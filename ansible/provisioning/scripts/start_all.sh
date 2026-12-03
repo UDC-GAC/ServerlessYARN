@@ -31,7 +31,7 @@ print_usage ()
     echo "Usage: $arg0 [-h --> print usage for help] \\"
     echo "       $blnk [-s --> skip inventory load]  \\"
     echo "       $blnk [-d --> reset disks]  \\" # reset disks in order to re-benchmark their performance (requires not skipping inventory load)
-    echo "       $blnk [-y --> assume yes on confirmation prompts]" # e.g., to continue with LXC as container engine in non-interactive runs
+    echo "       $blnk [-y --> assume yes on confirmation prompts]" # e.g., to continue with LXC as container engine or bridge/ptp network modes without virtual mode in non-interactive runs
 }
 
 ## Script flags
@@ -99,6 +99,33 @@ check_container_engine ()
             "Many platform features may not work as expected or may not be available at all." \
             "Apptainer is the recommended container engine (set 'container_engine: apptainer' in config/modules/01-general.yml)." >&2
         ask_confirmation "Do you want to continue with LXC anyway?"
+    fi
+}
+
+## bridge and ptp network modes are intended for testing in virtual mode, so the user must explicitly confirm their use otherwise
+check_network_mode ()
+{
+    local config_file="${PROVISION_DIR}/config/config.yml"
+    local container_engine=$(sed -nE "s/^container_engine:[[:space:]]*['\"]?([^'\" #]+).*/\1/p" "${config_file}")
+    local network_mode=$(sed -nE "s/^mode:[[:space:]]*['\"]?([^'\" #]+).*/\1/p" "${config_file}")
+    local virtual_mode=$(sed -nE "s/^virtual_mode:[[:space:]]*['\"]?([^'\" #]+).*/\1/p" "${config_file}")
+
+    ## Network modes only apply to Apptainer containers (CNI plugins)
+    if [ "${container_engine}" != "apptainer" ]; then
+        return 0
+    fi
+
+    case "${virtual_mode,,}" in
+        true|yes|on|1) return 0 ;;
+    esac
+
+    if [ "${network_mode}" = "bridge" ] || [ "${network_mode}" = "ptp" ]; then
+        print_warning_banner "'${network_mode}' network mode selected without virtual mode"
+        printf "${WARNING_COLOR}%s\n%s\n%s${RESET}\n" \
+            "The '${network_mode}' network mode is intended for testing purposes in virtual mode only." \
+            "It requires routes in each host to reach containers on other hosts, which are NOT set up outside virtual mode, so containers on different hosts will not be able to communicate unless those routes are set up manually." \
+            "ipvlan is the recommended network mode (set 'mode: ipvlan' in config/modules/07-containers.yml)." >&2
+        ask_confirmation "Do you want to continue with '${network_mode}' anyway?"
     fi
 }
 
@@ -207,6 +234,8 @@ check_files_to_template
 setup_config
 
 check_container_engine
+
+check_network_mode
 
 # Check if load inventory flag is enabled
 if [ "$load_inventory_flag" = true ]
