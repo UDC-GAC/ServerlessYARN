@@ -34,7 +34,10 @@ deploy_local_opentsdb: yes
 # The rebooter service monitors running services and restarts them if they are down
 enable_rebooter: yes
 
-## Celery
-# Development only: automatically restart the Celery worker when Python code of the web interface (or its utilities) changes, as Django's runserver does
-# Running tasks are given 60 seconds to finish before the worker is forcibly restarted
-celery_autoreload: no
+## Autoreload
+# Development only: automatically restart the web interface (Django) and the Celery worker when the code or configuration they load changes
+#   - Django's runserver already reloads on Python code changes; it is also restarted when config/config.yml or the vars files it reads change
+#   - The Celery worker is restarted when its Python code, config/config.yml or those vars files change
+#     Running tasks are given 60 seconds to finish before the worker is forcibly restarted
+# Changes to the config modules reach config/config.yml through the config_updater service
+dev_autoreload: yes

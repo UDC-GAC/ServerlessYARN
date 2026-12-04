@@ -9,7 +9,7 @@ selenium
 celery
 gevent<25
 ansible_runner
-watchdog[watchmedo] # 'watchmedo' CLI used to autoreload the worker in development
+watchdog[watchmedo] # 'watchmedo' CLI used to autoreload the worker (and the web interface on config changes) in development
 jinja2 # render Ansible vars files (see serverlessyarn_utils/ansible_vars.py)
 
 ## Redis server

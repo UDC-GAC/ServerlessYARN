@@ -30,6 +30,8 @@ scriptDir = os.path.realpath(os.path.dirname(__file__))
 config_file = scriptDir + "/../../../config/config.yml"
 vars_file = scriptDir + "/../../../vars/main.yml"
 bigdata_vars_file = scriptDir + "/../../../vars/bigdata.yml"
+## With dev_autoreload enabled, the web interface and Celery are restarted when these files change
+## If another configuration file is read here, add it to the watched patterns in services/serverless_containers_web/start.sh and services/celery/start.sh
 
 with open(config_file, "r") as f:
     PLATFORM_CONFIG = yaml.load(f, Loader=yaml.FullLoader)

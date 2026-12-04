@@ -1,5 +1,5 @@
 - name: Starting Services - Web Interface
-  shell: "bash start_tmux.sh {{ web_interface_port }}"
+  shell: "bash start_tmux.sh {{ web_interface_port }} {{ dev_autoreload | default(false) | bool | lower }}"
   when: "'web_interface' not in tmux_sessions"
   args:
     chdir: "{{ services_dir }}/serverless_containers_web"
@@ -13,7 +13,7 @@
     executable: /bin/bash
 
 - name: Starting Services - Celery
-  shell: "bash start_tmux.sh {{ celery_autoreload | default(false) | bool | lower }}"
+  shell: "bash start_tmux.sh {{ dev_autoreload | default(false) | bool | lower }}"
   when: "'celery' not in tmux_sessions"
   args:
     chdir: "{{ services_dir }}/celery"

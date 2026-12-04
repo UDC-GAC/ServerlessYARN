@@ -38,7 +38,7 @@ views ──────► background ──────► domain
 - `bigdata/forms.py` belongs to the presentation layer. It may import from `forms`, and only `views` may import it.
 - The other `bigdata` modules belong to the domain layer. They may import from `domain`, `utils` and each other, never from `views`, `forms` or `background`.
 
-These rules keep the code loaded by the Celery worker small and separate from the web interface. When the Celery autoreload is enabled (`celery_autoreload` in `config/modules/03-services.yml`), `services/celery/start.sh` watches only the relevant files in `background/`, `domain/` and `bigdata/`, as well as `utils.py`, besides some files outside `ui`.
+These rules keep the code loaded by the Celery worker small and separate from the web interface. When the development autoreload is enabled (`dev_autoreload` in `config/modules/03-services.yml`), `services/celery/start.sh` watches only the relevant files in `background/`, `domain/` and `bigdata/`, as well as `utils.py`, besides some files outside `ui`.
 
 ## Root files
 
