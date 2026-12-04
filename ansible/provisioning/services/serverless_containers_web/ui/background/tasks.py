@@ -832,6 +832,14 @@ def remove_containers_from_app(url, container_list, app, app_files, remove_dns_e
     # Stop app on containers (persisting output data) and stop containers on remote hosts
     errors += stop_app_on_containers(app, app_files, container_list, remove_dns_entries=remove_dns_entries)
 
+    # Network security: when just a subset of the app containers is removed, the remaining ones must stop accepting traffic from the removed
+    # containers IPs, as they may be reused later by containers of other apps (this must be done before removing the app DNS entries)
+    if not remove_dns_entries and settings.PLATFORM_CONFIG.get('network_security', False):
+        try:
+            run_playbooks.remove_containers_from_app_firewall(app, [container['container_name'] for container in container_list])
+        except Exception as e:
+            errors.append("Error removing containers from the firewall of app {0}: {1}".format(app, str(e)))
+
     if len(errors) > 0:
         for error in errors: print(error)
         raise Exception(str(errors))

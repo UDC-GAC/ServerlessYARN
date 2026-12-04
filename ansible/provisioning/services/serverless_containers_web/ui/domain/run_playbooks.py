@@ -147,6 +147,14 @@ def remove_app_dns_entries(host_name, app_name):
     # The DNS entries are removed from the server, so it is enough to run the playbook on just one host of the app
     run_playbook(playbook_name="manage_app_on_container.yml", tags=["remove_dns_entries"], limit=[host_name], extravars={"app_name": app_name})
 
+def remove_containers_from_app_firewall(app_name, removed_containers):
+    # Network security: remove the IPs of the removed containers from the firewall of the remaining app containers
+    # The remaining app containers may be deployed on any host, so the playbook is run on all of them
+    run_playbook(playbook_name="manage_app_on_container.yml", tags=["remove_network_peers"], extravars={
+        "app_name": app_name,
+        "removed_containers_str": str(removed_containers).replace(' ', '')
+    })
+
 
 ## Manage services
 def disable_scaler():

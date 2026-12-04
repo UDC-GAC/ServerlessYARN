@@ -1,0 +1,80 @@
+#!/usr/sbin/nft -f
+## Firewall of an app container (enabled with 'network_security' in config/modules/07-containers.yml)
+## Loaded inside the container network namespace by playbooks/manage_app_on_container.yml (tag 'setup_network')
+## Only incoming traffic is filtered: the container accepts traffic from the containers of its own app,
+## replies to the connections it initiated, and the exceptions listed below
+##
+## The whole ruleset is applied atomically: the table is created (if missing) and deleted before being defined again,
+## so the ruleset can be safely reloaded and traffic is never left half-filtered while loading it
+##
+## Template variables:
+##   fw_app_peers: IPs of the containers of the same app (all traffic allowed)
+##   fw_trusted_peers: IPs allowed to reach only 'fw_trusted_ports' (e.g., global HDFS containers reaching the local HDFS)
+##   fw_trusted_ports: TCP ports reachable by 'fw_trusted_peers'
+##   fw_open_ports: TCP ports reachable from any source (e.g., global HDFS ports, as it is shared by all apps)
+
+table inet app_firewall
+delete table inet app_firewall
+
+table inet app_firewall {
+    set app_peers {
+        type ipv4_addr
+{% if fw_app_peers | length > 0 %}
+        elements = { {{ fw_app_peers | join(', ') }} }
+{% endif %}
+    }
+
+    set trusted_peers {
+        type ipv4_addr
+{% if fw_trusted_peers | length > 0 %}
+        elements = { {{ fw_trusted_peers | join(', ') }} }
+{% endif %}
+    }
+
+    ## Dropped connection attempts (source IP . destination port) during the last hour
+    ## Useful to find out which traffic is being blocked, e.g.:
+    ##   sudo apptainer exec instance://<container> nft list set inet app_firewall dropped_tcp
+    set dropped_tcp {
+        type ipv4_addr . inet_service
+        size 4096
+        flags timeout
+        timeout 1h
+    }
+
+    set dropped_udp {
+        type ipv4_addr . inet_service
+        size 4096
+        flags timeout
+        timeout 1h
+    }
+
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        ## Local traffic and traffic from the containers of the same app
+        ## Checked before connection tracking states, so packets from app peers flagged as invalid are not dropped
+        iif lo accept
+        ip saddr @app_peers accept
+
+        ## Replies to connections initiated by this container (e.g., DNS queries, global HDFS access, connections to the server)
+        ct state established,related accept
+        ct state invalid drop
+
+{% if fw_trusted_peers | length > 0 and fw_trusted_ports | length > 0 %}
+        ip saddr @trusted_peers tcp dport { {{ fw_trusted_ports | join(', ') }} } accept
+
+{% endif %}
+{% if fw_open_ports | length > 0 %}
+        tcp dport { {{ fw_open_ports | join(', ') }} } accept
+
+{% endif %}
+        ## ICMP (ping, error reporting) and ICMPv6 (also required for IPv6 neighbour discovery)
+        icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept
+        icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+
+        ## Any other traffic is recorded and dropped
+        update @dropped_tcp { ip saddr . tcp dport }
+        update @dropped_udp { ip saddr . udp dport }
+        counter drop
+    }
+}

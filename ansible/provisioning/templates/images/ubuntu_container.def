@@ -26,7 +26,11 @@ From: ubuntu:20.04
 
     # Network
     apt-get -y install net-tools iputils-ping traceroute iputils-tracepath bc dnsutils
-    #apt-get -y install iptables
+
+    # Firewall used to isolate the containers of each app (see 'network_security' in config/modules/07-containers.yml)
+    {% if network_security | default(false) | bool -%}
+    apt-get -y install nftables
+    {%- endif %}
 
     # Other utilities
     apt-get -y install nano

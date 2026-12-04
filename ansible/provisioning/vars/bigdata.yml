@@ -27,6 +27,13 @@ global_hdfs_app_name: global_hdfs
 hdfs_frontend_container_name: hdfs-frontend
 data_locality_registry_file: "{{ installation_path }}/data_locality_registry.json" # registry of app deployments used by the 'Data-locality' allocation policy
 
+## Network security (only used if 'network_security' is enabled, see config/modules/07-containers.yml)
+## HDFS ports: 8020 (NameNode RPC), 9866 (DataNode data transfer), 9867 (DataNode IPC), 2181 (ZooKeeper, rbf mode)
+# Ports of the global HDFS containers that any container can reach, as the global HDFS is shared by all apps ('namenode_port' is also added for the web interface)
+global_hdfs_open_ports: [8020, 9866, 9867, 2181]
+# Ports of the app containers that the global HDFS containers can reach (data transfers between global and local HDFS)
+local_hdfs_ports_for_global_hdfs: [8020, 9866, 9867]
+
 ## Framework versions
 hadoop_version: 3.4.2
 spark_version: 3.4.3

@@ -16,16 +16,6 @@ From: {{ installed_app_directory }}/../{{ app_base_type }}/{{ app_base_image_fil
     apt-get -y update
     apt-get install -y curl wget gettext-base
 
-    # Trying to setup firewall (iptables prevent hadoop cluster from working)
-    #apt-get remove -y iptables
-    #apt-get install -y ufw kmod
-    #apt-get install -y nftables
-    #apt-get install -y --reinstall linux-headers-$(uname -r)
-    #apt-get -y update && apt-get -y upgrade
-    #modprobe iptable_filter
-    #modprobe /lib/modules/$(uname -r)/kernel/net/ipv4/netfilter/iptable_filter.ko
-    #ufw --force enable
-
     ##################################### SSH ###############################################
     apt-get install -y openssh-client openssh-server
     mkdir /run/sshd

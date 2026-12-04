@@ -40,7 +40,6 @@
   ##############################################################################
 
   ## Setup network
-  ## TODO: fix iptables
   - name: Setup network on containers
     block:
       - name: Get containers IP addresses
@@ -66,28 +65,39 @@
           iface_ip_list: "{{ ansible_play_hosts | map('extract', hostvars, 'ip_addresses') | list }}"
           resolution_list: "{% for result in iface_ip_list | flatten(levels=1) %}{{ result.stdout }}\n{% endfor %}"
 
-      # Iptables setup ready, but i'll leave it commented because it interferes with hadoop/yarn
-      # - name: Setup Iptables (1)
-      #   when: item.host == inventory_hostname
-      #   shell: "sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} bash -c \
-      #     'iptables-nft -P FORWARD DROP \
-      #     && iptables-nft -P INPUT DROP \
-      #     && iptables-nft -A INPUT -m state --state INVALID -j DROP \
-      #     && iptables-nft -A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT \
-      #     && iptables-nft -A INPUT -i lo -j ACCEPT'"
-      #   args:
-      #     executable: /bin/bash
-      #   loop: "{{ containers_info }}"
+      ## Network security: set up a firewall (nftables) inside every app container, so it only accepts traffic from the containers of the same app
+      ## Check templates/containers/network/app_firewall.nft for the ruleset and its exceptions (global HDFS, replies to outgoing connections, ICMP)
+      - name: Setup network security on containers
+        when: network_security | default(false) | bool
+        block:
+          - name: Check that network security is supported
+            when: container_engine != 'apptainer'
+            fail:
+              msg: "Network security ('network_security' in config/modules/07-containers.yml) is only supported with Apptainer containers"
 
-      # - name: Setup Iptables (2)
-      #   when: item[0].host == inventory_hostname
-      #   shell: "sudo {{ singularity_command_alias }} exec instance://{{ item[0].container_name }} bash -c \
-      #     'iptables-nft -A INPUT -s {{ item[1].stdout | trim }} -j ACCEPT'"
-      #   args:
-      #     executable: /bin/bash
-      #   vars:
-      #     iface_ip_list: "{{ ansible_play_hosts | map('extract', hostvars, 'ip_addresses') | map(attribute='results') }}"
-      #   loop: "{{ containers_info | product(iface_ip_list | flatten(levels=1) | reject('search','skip_reason'))|list }}"
+          - name: Setup firewall on containers
+            shell: "sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} nft -f -"
+            args:
+              executable: /bin/bash
+              stdin: "{{ lookup('template', templates_dir + '/containers/network/app_firewall.nft') }}"
+            loop: "{{ containers_info | selectattr('host', 'equalto', inventory_hostname) | list }}"
+            loop_control:
+              label: "{{ item.container_name }}"
+
+        vars:
+          ## 'IP hostname' lines, as written in the DNS entries
+          ip_regex: '(?m)^\s*(\d+\.\d+\.\d+\.\d+)\s'
+          is_global_hdfs_app: "{{ (global_hdfs | default(false) | bool) and app_name == global_hdfs_app_name }}"
+          global_hdfs_dns_file: "{{ dns_path }}/{{ global_hdfs_app_name }}"
+          ## IPs of all the app containers (gathered from every host of the play, same as the app DNS entries)
+          fw_app_peers: "{{ ansible_play_hosts | map('extract', hostvars, 'ip_addresses') | map(attribute='stdout') | join('\n') | regex_findall(ip_regex) | unique }}"
+          ## IPs of the global HDFS containers (taken from its DNS entries, if it is running), which may reach the local HDFS of the app
+          fw_trusted_peers: "{{ lookup('file', global_hdfs_dns_file) | regex_findall(ip_regex) | unique
+                                if (global_hdfs | default(false) | bool) and not is_global_hdfs_app and query('fileglob', global_hdfs_dns_file) | length > 0
+                                else [] }}"
+          fw_trusted_ports: "{{ local_hdfs_ports_for_global_hdfs }}"
+          ## The global HDFS is shared by all apps, so its ports are open to any source
+          fw_open_ports: "{{ (global_hdfs_open_ports + [namenode_port | int]) | unique if is_global_hdfs_app else [] }}"
 
     vars:
       - containers_info: "{{ containers_info_str | replace('\n','') | replace(' ','') }}"
@@ -346,6 +356,40 @@
       path: "{{ dns_path }}/{{ app_name }}"
       state: absent
     tags: never, remove_dns_entries
+
+  ## Remove the IPs of some app containers from the firewall of the remaining app containers (network security)
+  ## Used when just a subset of the app containers is removed, as the IPs of the removed containers may be reused later by containers of other apps
+  ## The IPs and the rest of app containers are taken from the app DNS entries, so it must be run before removing them
+  - name: Remove containers from the firewall of the remaining app containers
+    when: network_security | default(false) | bool
+    block:
+      - name: Get running containers
+        shell: "sudo {{ singularity_command_alias }} instance list -j"
+        args:
+          executable: /bin/bash
+        register: apptainer_list_output
+        changed_when: false
+
+      - name: Remove IPs of the removed containers from the firewall
+        when: removed_ips | length > 0
+        ## Removing an IP fails if it is not in the firewall (e.g., it was already removed), which can be safely ignored
+        shell: "{% for ip in removed_ips %}
+          sudo {{ singularity_command_alias }} exec instance://{{ item }} nft delete element inet app_firewall app_peers '{ {{ ip }} }' 2>/dev/null ;
+          {% endfor %}true"
+        args:
+          executable: /bin/bash
+        loop: "{{ remaining_containers | intersect(running_containers) }}"
+
+    vars:
+      removed_containers: "{{ removed_containers_str | replace('\n','') | replace(' ','') }}"
+      app_dns_file: "{{ dns_path }}/{{ app_name }}"
+      ## [IP, hostname] pairs from the app DNS entries
+      dns_entry_regex: '(?m)^\s*(\S+)\s+(\S+)'
+      app_dns_entries: "{{ lookup('file', app_dns_file) | regex_findall(dns_entry_regex) if query('fileglob', app_dns_file) | length > 0 else [] }}"
+      removed_ips: "{{ app_dns_entries | selectattr('1', 'in', removed_containers) | map(attribute='0') | unique | list }}"
+      remaining_containers: "{{ app_dns_entries | rejectattr('1', 'in', removed_containers) | map(attribute='1') | list }}"
+      running_containers: "{{ (apptainer_list_output.stdout | from_json)['instances'] | default([]) | map(attribute='instance') | list }}"
+    tags: never, remove_network_peers
 
   ##############################################################################
   ## Big Data (Hadoop / Spark / HDFS)

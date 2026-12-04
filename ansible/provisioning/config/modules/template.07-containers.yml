@@ -41,3 +41,12 @@ subnet: 10.22.0.0/16
 #   Since this access is unlikely to be granted on a physical cluster, these routes are only set up in virtual mode
 #   Without virtual mode, containers on different hosts will not be able to communicate unless those routes are set up manually
 mode: ipvlan
+
+# Network security: isolate the containers of each app with a firewall (nftables) set up inside every container
+#   When enabled, containers only accept incoming traffic from containers of the same app, with these exceptions:
+#     - Global HDFS containers accept traffic from any source on their HDFS ports, as the global HDFS is shared by all apps
+#     - App containers accept traffic from global HDFS containers on their HDFS ports (data transfers between global and local HDFS)
+#   Outgoing traffic is not filtered, and replies to connections initiated by the container are always accepted
+#   When disabled, all traffic is allowed between containers
+#   Only supported with Apptainer containers (container images must be rebuilt to include nftables)
+network_security: no
