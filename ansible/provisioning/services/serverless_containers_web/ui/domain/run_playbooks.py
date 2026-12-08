@@ -1,5 +1,6 @@
 #!/usr/bin/python
 
+import ast
 import yaml
 import logging
 import sys
@@ -56,21 +57,22 @@ def extend_lv(host_names, new_disks, extra_disk, measure_host_list, throttle_con
         limit_containers_bw.main(str(host_names), config_path)
 
 ## Manage containers
+## The containers are also added to the StateDatabase (and to their app, if any) in the same run ('add_containers_to_db' tag)
 def start_containers(host_names, containers_info):
-    run_playbook(playbook_name="start_containers_playbook.yml", tags=["start_containers"], limit=(host_names + ["localhost"]), extravars={"host_list": ",".join(host_names), "containers_info_str": containers_info})
-    run_playbook(playbook_name="launch_playbook.yml", tags=["start_containers"], extravars={"host_list": ",".join(host_names), "containers_info_str": containers_info})
+    run_playbook(playbook_name="start_containers_playbook.yml", tags=["start_containers", "add_containers_to_db"], limit=(host_names + ["localhost"]),
+                 extravars={"host_list": ",".join(host_names), "containers_info_str": containers_info})
 
 def start_containers_with_app(host_names, containers_info, app_name, app_type, app_files):
 
     extravars = {
         "host_list": ",".join(host_names),
         "containers_info_str": containers_info,
+        "app_name": app_name,
         "app_type": app_type
     }
     extravars.update(app_files)
 
-    run_playbook(playbook_name="start_containers_playbook.yml", tags=["start_containers"], limit=(host_names + ["localhost"]), extravars=extravars)
-    run_playbook(playbook_name="launch_playbook.yml", tags=["start_containers"], extravars={"host_list": host_names, "containers_info_str": containers_info, "app_name": app_name})
+    run_playbook(playbook_name="start_containers_playbook.yml", tags=["start_containers", "add_containers_to_db"], limit=(host_names + ["localhost"]), extravars=extravars)
 
 def stop_container(host_name, container, bind_path=None, clean_bind_dir=True):
 
@@ -104,26 +106,51 @@ def setup_network_on_containers(host_names, containers_info, app_name):
                  extravars={"containers_info_str": containers_info, "app_name": app_name})
 
 
+def setup_network_and_start_app(host_names, containers_info, app_name, app_files, task_callbacks=None):
+    """
+    Setup the network of the app containers and start the app on all of them in a single playbook run
+    Returns the async job ids of the start scripts as {container_name: job_id} (empty if the app notifies its completion through a callback)
+    """
+    extravars = {"containers_info_str": containers_info, "app_name": app_name}
+    extravars.update(app_files)
+
+    output, _ = run_playbook(playbook_name="manage_app_on_container.yml", tags=["setup_network", "start_app"], limit=host_names,
+                             extravars=extravars, task_callbacks=task_callbacks)
+
+    return get_app_start_jobs(output)
+
+
 ## Manage applications
 def create_app(app_files):
     run_playbook(playbook_name="start_containers_playbook.yml", tags=["create_app"], extravars=app_files)
 
-def start_app_on_container(host_name, container, app_name, app_files, bind_path=None, global_hdfs_data=None):
+def get_app_start_jobs(playbook_output):
+    """Get the async job ids of the start scripts ({container_name: job_id}) from the output of a playbook run with the 'start_app' tag"""
+    app_start_jobs = playbook_output.get("app_start_jobs", {})
+    if isinstance(app_start_jobs, str): app_start_jobs = ast.literal_eval(app_start_jobs) if app_start_jobs.strip() else {}
+    return app_start_jobs
 
-    bind_path = check_container_bind_path(container, bind_path)
+def start_app_on_container(host_name, container, app_name, app_files, bind_path=None, global_hdfs_data=None):
+    """Start the app on a single container, returning the async job id of the start script (None if the app uses a callback)"""
+
+    container_info = {"container_name": container, "host": host_name}
+    if bind_path: container_info["disk_path"] = bind_path
 
     extravars = {
-        "container": container,
         "app_name": app_name,
-        "container_bind_dir": bind_path
+        "containers_info_str": str([container_info]).replace(' ', ''),
+        "start_app_containers": [container]
     }
     extravars.update(app_files)
     if global_hdfs_data: extravars.update(global_hdfs_data)
 
-    run_playbook(playbook_name="manage_app_on_container.yml", tags=["start_app"], limit=[host_name], extravars=extravars)
+    output, _ = run_playbook(playbook_name="manage_app_on_container.yml", tags=["start_app"], limit=[host_name], extravars=extravars)
 
-def wait_for_app_on_container(host_name, container):
-    extravars = {"container": container}
+    return get_app_start_jobs(output).get(container)
+
+def wait_for_app_on_container(host_name, container, start_job_id):
+    ## 'start_job_id' is the async job id of the start script on the container, as returned when starting the app
+    extravars = {"container": container, "start_job_id": start_job_id}
     run_playbook(playbook_name="manage_app_on_container.yml", tags=["wait_app"], limit=[host_name], extravars=extravars)
 
 def stop_app_on_container(host_name, container, app_name, app_files, master_container, bind_path=None, timestamp=None, download_time=0, upload_time=0):

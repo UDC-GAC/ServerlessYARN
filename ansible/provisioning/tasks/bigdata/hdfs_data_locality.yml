@@ -11,7 +11,7 @@
     # output example: "0. BP-...:blk_1073741825_1001 len=134217728 Live_repl=3 [DatanodeInfoWithStorage[10.22.0.3:9866,DS-...,DISK], ...]"
     - name: Get HDFS block locations
       shell: "sudo {{ singularity_command_alias }} exec instance://{{ namenode_container_name }} su - {{ user_info.user_name }} -c \
-        '$HADOOP_HOME/bin/hdfs fsck {{ target_path }} -files -blocks -locations 2> /dev/null' | grep -E 'blk_[0-9]+.*len=' || true"
+        'HADOOP_CLIENT_OPTS=\"{{ hadoop_short_cmd_jvm_opts }}\" $HADOOP_HOME/bin/hdfs fsck {{ target_path }} -files -blocks -locations 2> /dev/null' | grep -E 'blk_[0-9]+.*len=' || true"
       args:
         executable: /bin/bash
 

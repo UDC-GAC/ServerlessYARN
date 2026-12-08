@@ -1,0 +1,21 @@
+## Copy the files of the runtime files subdirectory of an app that are not templated into a temporary directory of the server
+## Requires 'runtime_files_dest' (destination directory) and 'templated_runtime_paths' (paths of the templated files, relative to 'runtime_files_dest')
+## rsync is called directly instead of using the synchronize module: synchronize always writes to the inventory host (a node in the plays using it),
+## 'delegate_to' only changes the host where rsync runs (the source side)
+## Templated files are excluded (they were already written), so they are not overwritten
+## (--delete removes files no longer in the source, except excluded ones; --checksum compares by content; --omit-dir-times avoids
+## reporting directories as changed after templating; --itemize-changes lists changes to report 'changed' accurately)
+## Note: rsync interprets '*', '?' and '[' in excluded paths as wildcards
+- name: Copy runtime files subdirectory in temporary directory
+  delegate_to: localhost
+  run_once: yes
+  command:
+    argv: "{{ ['rsync', '--archive', '--delete', '--checksum', '--omit-dir-times', '--itemize-changes']
+              + (['--dry-run'] if ansible_check_mode else [])
+              + (templated_runtime_paths | map('regex_replace', '^', '--exclude=/') | list)
+              + [runtime_files_src + '/', runtime_files_dest + '/'] }}"
+  check_mode: false # rsync runs with --dry-run in check mode
+  register: runtime_files_sync
+  changed_when: runtime_files_sync.stdout | length > 0
+  vars:
+    runtime_files_src: "{{ apps_dir }}/{{ app_dir }}/{{ runtime_files }}"

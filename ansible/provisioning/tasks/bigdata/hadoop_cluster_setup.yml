@@ -2,237 +2,194 @@
 ## Tags: setup_hadoop, setup_hdfs
 
 - name: Setup hadoop on containers
+  tags: never, setup_hadoop, setup_hdfs
   block:
-    - name: Workers file setup
-      tags: setup_hadoop, setup_hdfs
+    - name: Prepare config files in server
+      delegate_to: localhost
+      run_once: yes
       block:
-        - name: Copy app files already on containers & Update workers file on containers
-          shell: "
-            {% for item in containers_info %}
-              {% if item.host == inventory_hostname %}
-                sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c '\ 
-                  cp -pr /opt/hadoop_files {{ bind_dir_on_container }}/ && 
-                  {% for item in worker_list %}
-                    echo {{ item }} >> $HADOOP_CONF_DIR/workers && 
-                  {% endfor %}true
-                ' && 
-              {% endif  %}
-            {% endfor %}true"
-          args:
-            executable: /bin/bash
+        - name: Set file list to transfer
           vars:
-            worker_list: "{{ containers_info | 
-                    map(attribute='container_name') |
-                    reject('equalto', master_container) | list}}"
-
-    - name: Prepare and copy all config files to containers
-      tags: setup_hadoop, setup_hdfs
-      block:
-        - name: Setup configuration files to transfer
-          delegate_to: localhost
-          run_once: yes
-          block:
-            - name: Create temporary directory to store templated config files
-              file:
-                path: "{{ app_tmpdir }}"
-                state: directory
-
-            - name: Set file list to transfer
-              vars:
-                start_hdfs: yes
-                start_rbf: "{{ global_hdfs and hdfs_mode == 'rbf' }}"
-                setup_spark: "{{ app_type is defined and app_type == 'spark_app' and 'setup_hdfs' not in ansible_run_tags }}"
-                setup_yarn: "{{ (not global_hdfs or app_name != global_hdfs_app_name or hdfs_mode in ['isolated', 'rbf']) and 'setup_hdfs' not in ansible_run_tags }}" ## RBF requires yarn-site.xml for zookeeper conf
-              set_fact:
-                transfer_file_dict:
-                  - {
-                      # remove hdfs-rbf-site if not using RBF
-                      file_list: "{{ hdfs_file_list if start_rbf else hdfs_file_list | difference(['hdfs-rbf-site.xml']) }}",
-                      destination: "\"$HADOOP_CONF_DIR\"",
-                      template_dir: "bigdata/hadoop",
-                      condition: "{{ start_hdfs }}"
-                    }
-                  - {
-                      file_list: "{{ hadoop_file_list + (['core-site.xml'] if not start_hdfs else []) }}",
-                      destination: "\"$HADOOP_CONF_DIR\"",
-                      template_dir: "bigdata/hadoop",
-                      condition: "{{ setup_yarn }}"
-                    }
-                  - {
-                      file_list: "{{ shellprofile_file_list }}",
-                      destination: "\"$HADOOP_CONF_DIR\"/shellprofile.d",
-                      template_dir: "bigdata/hadoop/shellprofile.d",
-                      condition: "{{ start_hdfs }}"
-                    }
-                  - {
-                      file_list: "{{ spark_file_list }}",
-                      destination: "\"$SPARK_CONF_DIR\"",
-                      template_dir: "bigdata/spark",
-                      condition: "{{ setup_spark }}"
-                    }
-
-            - name: Copy config files to master
-              when: item.0.condition | default(true)
-              template:
-                src: "{{ templates_dir }}/{{ item.0.template_dir }}/{{ item.1 }}"
-                dest: "{{ app_tmpdir }}/{{ item.1 }}"
-                mode: preserve
-              loop: "{{ transfer_file_dict | subelements('file_list') }}"
-
-        - name: Copy config files to hosts
-          synchronize:
-            src: "{{ app_tmpdir }}/"
-            dest: "{{ app_tmpdir }}/"
-
-        - name: Copy and update config files to containers
-          shell: |
-            {% for item in containers_info -%}
-              {% if item.host == inventory_hostname -%}
-                {% set container_bind_dir = item.disk_path if item.disk_path is defined else [bind_dir, item.container_name] | join('/') -%}
-                {% for file_set in transfer_file_dict -%}
-                  {% if file_set.condition | default (true) -%}
-                    {% for file in file_set.file_list -%}
-                      cp {{ app_tmpdir }}/{{ file }} {{ container_bind_dir }}/{{ file }} && \
-                    {% endfor -%}
-                  {% endif -%}
-                {% endfor -%}
-                sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c \
-                '{% for file_set in transfer_file_dict -%}
-                  {% if file_set.condition | default (true) -%}
-                    {% for file in file_set.file_list -%}
-                      cp {{ bind_dir_on_container }}/{{ file }} {{ file_set.destination }}/{{ file }} && \
-                    {% endfor -%}
-                  {% endif -%}
-                {% endfor -%}true' && \
-              {% endif -%}
-            {% endfor -%}true
-          args:
-            executable: /bin/bash
-
-        - block:
-          - name: Remove temporary directory in server
-            file:
-              path: "{{ app_tmpdir }}"
-              state: absent
-            delegate_to: localhost
-            run_once: yes
-          - name: Remove temporary directory in hosts
-            file:
-              path: "{{ app_tmpdir }}"
-              state: absent
-          tags: setup_hdfs
-
-    - name: Setup SSH connection
-      tags: setup_hadoop, setup_hdfs
-      block:
-        - name: Update ssh known_hosts on master container & Move master container ssh public key
-          when: inventory_hostname == master_host
-          shell: "sudo {{ singularity_command_alias }} exec instance://{{ master_container }} su - {{ user_info.user_name }} -c \
-            'ssh-keyscan -t rsa `hostname` >> ~/.ssh/known_hosts \
-            && ssh-keyscan -t rsa -f $HADOOP_CONF_DIR/workers >> ~/.ssh/known_hosts \
-            && cp ~/.ssh/id_rsa.pub {{ bind_dir_on_container }}/{{ master_container }}.pub'"
-          args:
-            executable: /bin/bash
-
-        - name: Prepare master container bind path variable
-          when: "item.container_name == master_container"
+            start_rbf: "{{ global_hdfs and hdfs_mode == 'rbf' }}"
+            setup_spark: "{{ app_type is defined and app_type == 'spark_app' and 'setup_hdfs' not in ansible_run_tags }}"
+            setup_yarn: "{{ (not global_hdfs or app_name != global_hdfs_app_name or hdfs_mode in ['isolated', 'rbf']) and 'setup_hdfs' not in ansible_run_tags }}" ## RBF requires yarn-site.xml for zookeeper conf
           set_fact:
-            master_container_bind_path: "{{ item.disk_path if item.disk_path is defined else [bind_dir, item.container_name] | join('/') }}"
-          with_items:
-          - "{{ containers_info }}"
+            transfer_file_dict:
+              - {
+                  # remove hdfs-rbf-site if not using RBF
+                  file_list: "{{ hdfs_file_list if start_rbf else hdfs_file_list | difference(['hdfs-rbf-site.xml']) }}",
+                  destination: "\"$HADOOP_CONF_DIR\"",
+                  template_dir: "bigdata/hadoop",
+                  condition: yes # HDFS config files are always required
+                }
+              - {
+                  file_list: "{{ hadoop_file_list }}",
+                  destination: "\"$HADOOP_CONF_DIR\"",
+                  template_dir: "bigdata/hadoop",
+                  condition: "{{ setup_yarn }}"
+                }
+              - {
+                  file_list: "{{ shellprofile_file_list }}",
+                  destination: "\"$HADOOP_CONF_DIR\"/shellprofile.d",
+                  template_dir: "bigdata/hadoop/shellprofile.d",
+                  condition: yes
+                }
+              - {
+                  file_list: "{{ spark_file_list }}",
+                  destination: "\"$SPARK_CONF_DIR\"",
+                  template_dir: "bigdata/spark",
+                  condition: "{{ setup_spark }}"
+                }
 
-        - name: Create temporary app directory on hosts for ssh public key
-          file:
-            path: "{{ app_ssh_keys_dir }}/{{ app_name }}/"
-            state: directory
+        ## Rendered all at once in the server (see plugins/action/render_templates.py)
+        ## The temporary directory is kept until the app is stopped (see 'stop_app' in manage_app_on_container.yml)
+        - name: Render config files in temporary directory
+          render_templates:
+            files: >-
+              {%- set files = [] -%}
+              {%- for file_set in transfer_file_dict if file_set.condition | bool -%}
+                {%- for file in file_set.file_list -%}
+                  {%- set _ = files.append({'src': [templates_dir, file_set.template_dir, file] | join('/'), 'dest': [hadoop_conf_tmpdir, file] | join('/')}) -%}
+                {%- endfor -%}
+              {%- endfor -%}
+              {{ files }}
 
-        - name: Copy master container ssh public key to hosts
-          delegate_to: "{{ master_host }}" # this will push from master_host to each host, i.e., a remote host to remote host copy
-          vars:
-            ansible_ssh_extra_args: "" ## required to avoid failure; synchronize and delegating to hosts other than 'localhost' introduce unexpected interactions
-          synchronize:
-            src: "{{ master_container_bind_path }}/{{ master_container }}.pub"
-            dest: "{{ app_ssh_keys_dir }}/{{ app_name }}/{{ master_container }}.pub"
+    - name: Copy config files to hosts
+      synchronize:
+        src: "{{ hadoop_conf_tmpdir }}/"
+        dest: "{{ hadoop_conf_tmpdir }}/"
+        rsync_opts:
+          - "--mkpath"
 
-        - name: Copy and append master container ssh public key to the other containers
-          shell: "{% for item in containers_info %}
-            {% if item.host == inventory_hostname and item.container_name != master_container %}
-            {% set container_bind_dir = item.disk_path if item.disk_path is defined else [bind_dir, item.container_name] | join('/') %}
-            cp {{ app_ssh_keys_dir }}/{{ app_name }}/{{ master_container }}.pub {{ container_bind_dir }}/{{ master_container }}.pub && \
-            sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c \
-            'cat {{ bind_dir_on_container }}/{{ master_container }}.pub >> ~/.ssh/authorized_keys \
-            && rm {{ bind_dir_on_container }}/{{ master_container }}.pub' && 
-            {% endif  %}
-            {% endfor %}true"
-          args:
-            executable: /bin/bash
+    ## A single exec per container (each one runs a login shell inside the container) to:
+    ##  - copy the Hadoop files included in the image to the bind directory
+    ##  - update the workers file
+    ##  - copy the config files into the Hadoop/Spark config dirs
+    - name: Configure Hadoop in containers
+      shell: |
+        {% for item in containers_info if item.host == inventory_hostname -%}
+          {% set container_bind_dir = item.disk_path if item.disk_path is defined else [bind_dir, item.container_name] | join('/') -%}
+          {% for file_set in transfer_file_dict if file_set.condition | bool -%}
+            {% for file in file_set.file_list -%}
+              cp {{ hadoop_conf_tmpdir }}/{{ file }} {{ container_bind_dir }}/{{ file }} && \
+            {% endfor -%}
+          {% endfor -%}
+          sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c \
+          'cp -pr /opt/hadoop_files {{ bind_dir_on_container }}/ && \
+          {% for worker in worker_list -%}
+            echo {{ worker }} >> $HADOOP_CONF_DIR/workers && \
+          {% endfor -%}
+          {% for file_set in transfer_file_dict if file_set.condition | bool -%}
+            {% for file in file_set.file_list -%}
+              cp {{ bind_dir_on_container }}/{{ file }} {{ file_set.destination }}/{{ file }} && \
+            {% endfor -%}
+          {% endfor -%}
+          true' && \
+        {% endfor -%}
+        true
+      args:
+        executable: /bin/bash
+      vars:
+        worker_list: "{{ containers_info | map(attribute='container_name') | reject('equalto', master_container) | list }}"
+
+    ## Passwordless SSH between containers is not required by the platform (Hadoop daemons are started/stopped individually in each container)
+    ## It may be enabled with 'hadoop_ssh_setup' for debugging purposes (e.g., to SSH from the master container to the workers)
+    ## Included (not imported) so that it is skipped as a single task when disabled
+    - name: Setup SSH connection
+      when: hadoop_ssh_setup | default(false) | bool
+      include_tasks:
+        file: "{{ bigdata_tasks }}/hadoop_ssh_setup.yml"
+        apply:
+          tags: setup_hadoop, setup_hdfs
 
     - name: Start Hadoop services
       vars:
         start_hdfs: "{{ not global_hdfs or hdfs_mode != 'single' or app_name == global_hdfs_app_name }}"
         start_yarn: "{{ (not global_hdfs or app_name != global_hdfs_app_name or hdfs_mode == 'isolated') and 'setup_hdfs' not in ansible_run_tags }}"
       block:
-        - name: Start HDFS + YARN
-          tags: setup_hadoop, setup_hdfs
-          block:
-            - name: Format filesystem, start HDFS and YARN (Master)
-              when: inventory_hostname == master_host
-              shell: "sudo {{ singularity_command_alias }} exec instance://{{ master_container }} su - {{ user_info.user_name }} -c \
-                ' \
-                {% if start_hdfs %}
-                  cd $HADOOP_HOME && bash format_filesystem.sh && \ 
-                  $HADOOP_HOME/bin/hdfs --daemon start namenode && \ 
-                  {% if global_hdfs and hdfs_mode == 'rbf' %}
-                    $HADOOP_HOME/bin/hdfs --daemon start dfsrouter && \ 
-                  {% endif %}
-                {% endif %}
-                {% if start_yarn %}
-                  $HADOOP_HOME/bin/yarn --daemon start resourcemanager && \ 
-                {% endif %}
-                'true"
-              args:
-                executable: /bin/bash
-              async: 10800
-              poll: 0
-              register: start_master_services
+        ## HDFS (format + NameNode + RBF router) and YARN (ResourceManager) are started in parallel, as they are independent
+        ## The format is a short-lived JVM, so it uses the JVM options of short commands (see vars/bigdata.yml)
+        ## They are passed through JAVA_TOOL_OPTIONS, as HADOOP_CLIENT_OPTS is not applied to 'hdfs namenode' (it supports daemonization)
+        - name: Format filesystem, start HDFS and YARN (Master)
+          when: inventory_hostname == master_host
+          shell: "sudo {{ singularity_command_alias }} exec instance://{{ master_container }} su - {{ user_info.user_name }} -c \
+            ' \
+            {% if start_hdfs %}
+              ( cd $HADOOP_HOME && JAVA_TOOL_OPTIONS=\"{{ hadoop_short_cmd_jvm_opts }}\" bash format_filesystem.sh \
+                && $HADOOP_HOME/bin/hdfs --daemon start namenode \
+              {% if global_hdfs and hdfs_mode == 'rbf' %}
+                && $HADOOP_HOME/bin/hdfs --daemon start dfsrouter \
+              {% endif %}
+              ) & hdfs_pid=$! ; \
+            {% endif %}
+            {% if start_yarn %}
+              $HADOOP_HOME/bin/yarn --daemon start resourcemanager & yarn_pid=$! ; \
+            {% endif %}
+            rc=0 ; \
+            {% if start_hdfs %}wait $hdfs_pid || rc=1 ; {% endif %}
+            {% if start_yarn %}wait $yarn_pid || rc=1 ; {% endif %}
+            exit $rc'"
+          args:
+            executable: /bin/bash
+          async: 10800
+          poll: 0
+          register: start_master_services
 
-            - name: Start HDFS and YARN (Worker)
-              shell: "{% for item in containers_info %}
-                {% if item.host == inventory_hostname and item.container_name != master_container %}
-                  sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c \
-                  ' \
-                  {% if start_hdfs %}
-                    $HADOOP_HOME/bin/hdfs --daemon start datanode && \ 
-                  {% endif %}
-                  {% if start_yarn %}
-                    $HADOOP_HOME/bin/yarn --daemon start nodemanager && \
-                  {% endif %}
-                  true' &&
-                {% endif %}
-                {% endfor %}true"
-              args:
-                executable: /bin/bash
-              async: 10800
-              poll: 0
-              register: start_worker_services
+        ## The workers of each host are started in parallel
+        - name: Start HDFS and YARN (Worker)
+          shell: "pids=() ; \
+            {% for item in containers_info if item.host == inventory_hostname and item.container_name != master_container %}
+              sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c \
+              ' \
+              {% if start_hdfs %}
+                $HADOOP_HOME/bin/hdfs --daemon start datanode && \
+              {% endif %}
+              {% if start_yarn %}
+                $HADOOP_HOME/bin/yarn --daemon start nodemanager && \
+              {% endif %}
+              true' & pids+=($!) ; \
+            {% endfor %}
+            rc=0 ; for pid in ${pids[@]} ; do wait $pid || rc=1 ; done ; exit $rc"
+          args:
+            executable: /bin/bash
+          async: 10800
+          poll: 0
+          register: start_worker_services
 
-            - name: Wait for master services to start
-              async_status:
-                jid: "{{ start_master_services.ansible_job_id }}"
-              when: inventory_hostname == master_host
-              register: master_job_result
-              until: master_job_result.finished
-              retries: 120
-              delay: 0.5
+        - name: Wait for master services to start
+          async_status:
+            jid: "{{ start_master_services.ansible_job_id }}"
+          when: inventory_hostname == master_host
+          register: master_job_result
+          until: master_job_result.finished
+          retries: 120
+          delay: 0.5
 
-            - name: Wait for worker services to start
-              async_status:
-                jid: "{{ start_worker_services.ansible_job_id }}"
-              register: worker_job_result
-              until: worker_job_result.finished
-              retries: 120
-              delay: 0.5
-              when: start_worker_services.ansible_job_id is defined
+        - name: Wait for worker services to start
+          async_status:
+            jid: "{{ start_worker_services.ansible_job_id }}"
+          register: worker_job_result
+          until: worker_job_result.finished
+          retries: 120
+          delay: 0.5
+          when: start_worker_services.ansible_job_id is defined
+
+        ## The daemons may still be initializing after being started, so wait until all datanodes have registered in the namenode
+        ## Otherwise, the next operations using HDFS (e.g., data transfers or the app itself) may fail
+        - name: Wait for HDFS datanodes to register (Master)
+          when: inventory_hostname == master_host and start_hdfs and expected_datanodes | int > 0
+          shell: "sudo {{ singularity_command_alias }} exec instance://{{ master_container }} \
+            curl -s 'http://localhost:{{ namenode_port | default(9870) }}/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState' \
+            | grep -o 'NumLiveDataNodes[^,]*' | tr -dc '0-9'"
+          args:
+            executable: /bin/bash
+          vars:
+            expected_datanodes: "{{ containers_info | rejectattr('container_name', 'equalto', master_container) | list | length }}"
+          register: live_datanodes
+          until: live_datanodes.stdout | int >= expected_datanodes | int
+          retries: 240 # 2 minutes
+          delay: 0.5
+          changed_when: false
   vars:
     - hdfs_file_list: ["core-site.xml", "hdfs-site.xml", "hadoop-env.sh", "rack_topology.py", "hdfs-rbf-site.xml"]
     - hadoop_file_list: ["yarn-site.xml", "mapred-site.xml", "yarn-env.sh", "capacity-scheduler.xml"]
@@ -240,4 +197,4 @@
     - spark_file_list: ["spark-defaults.conf"]
     - containers_info: "{{ containers_info_str | replace('\n','') | replace(' ','') }}"
     - global_datanodes_info: "{{ datanodes_info_str | replace('\n','') | replace(' ','') }}"
-  tags: never
+    - hadoop_conf_tmpdir: "{{ app_tmpdir }}/hadoop_conf"

@@ -53,7 +53,7 @@ def start_hadoop_app_task(self, assignation_requirements, url, app, app_files, c
     # Set application in running state in ServerlessContainers
     change_app_state_in_db(url, app, "running")
 
-    app_containers = deploy_app_containers(url, new_containers, app, app_files, container_resources, disk_assignation, app_type)
+    app_containers, wait_scaling_services = deploy_app_containers(url, new_containers, app, app_files, container_resources, disk_assignation, app_type)
 
     # Keep track of where the app has been deployed to guide future deployments using the Data-locality policy
     if global_hdfs_data:
@@ -72,7 +72,8 @@ def start_hadoop_app_task(self, assignation_requirements, url, app, app_files, c
 
     master_container = get_master_container(app, app_containers)
 
-    download_time, upload_time = setup_containers_hadoop_network_task(app_containers, master_container, url, app, app_files, hadoop_resources, new_containers, app_type, global_hdfs_data)
+    download_time, upload_time = setup_containers_hadoop_network_task(app_containers, master_container, url, app, app_files, hadoop_resources, new_containers, app_type, global_hdfs_data,
+                                                                      wait_scaling_services=wait_scaling_services)
     master_host = master_container['host']
 
     end_time = timeit.default_timer()
@@ -98,7 +99,8 @@ def get_master_container(app, app_containers):
 
 
 @shared_task
-def setup_containers_hadoop_network_task(app_containers, master_container, url, app, app_files, hadoop_resources, new_containers, app_type="hadoop_app", global_hdfs_data=None):
+def setup_containers_hadoop_network_task(app_containers, master_container, url, app, app_files, hadoop_resources, new_containers, app_type="hadoop_app", global_hdfs_data=None,
+                                         wait_scaling_services=None):
 
     app_files['app_type'] = app_type
     master_host = master_container['host']
@@ -106,29 +108,47 @@ def setup_containers_hadoop_network_task(app_containers, master_container, url, 
     # app_containers example = [{'container_name':'host1-cont0','host':'host1','cpu_max':200,'disk':'disk_0',...},{'container_name':'host2-cont0','host':'host2',...}]
     formatted_app_containers = str(app_containers).replace(' ','')
 
-    download_time, upload_time = 0,0
-    # Setup network and hadoop on containers (containers are not guarded yet, so they are not scaled during the setup)
-    if not global_hdfs_data:
-        bigdata_playbooks.setup_hadoop_network_on_containers(list(new_containers.keys()), app, app_files, formatted_app_containers, master_host, master_container['container_name'], hadoop_resources["regular"])
-    else:
-        bigdata_playbooks.setup_hadoop_network_with_global_hdfs(list(new_containers.keys()), app, app_files, formatted_app_containers, master_host, master_container['container_name'], hadoop_resources["regular"], global_hdfs_data)
+    upload_time = 0
+    download_input = global_hdfs_data and global_hdfs_data.get("global_input", "") != ""
 
-    # Containers are ready, allow them to be scaled from now on (data transfers and app execution)
-    for container in app_containers:
-        enable_container_guard_in_db(url, container['container_name'])
+    # Setup network and Hadoop on containers, download the input data from global HDFS to local one (if any) and start the app on the master container
+    # A single playbook run is used, so the app state and the container guards are updated through callbacks when the corresponding tasks succeed
+    ## i.e., once the input data size is known (right before downloading it) and once the app files are templated (right before starting the app)
+    ## Containers are not guarded until the Hadoop cluster is ready, so they are not scaled during the setup
+    ## Then, they are allowed to be scaled from now on (data transfers and app execution)
+    guards_enabled = []
+    def enable_guards():
+        if not guards_enabled:
+            for container in app_containers:
+                enable_container_guard_in_db(url, container['container_name'])
+            guards_enabled.append(True)
 
-    ## Download required input data from global HDFS to local one
-    if global_hdfs_data and global_hdfs_data.get("global_input", "") != "":
+    def on_download_start():
+        enable_guards()
         change_app_state_in_db(url, app, "hdfs_downloading")
-        download_time = bigdata_playbooks.download_global_hdfs_data_to_local(master_host, master_container['container_name'], global_hdfs_data, formatted_app_containers)
-        change_app_state_in_db(url, app, "running")
 
-    # Lastly, start app on master container
-    full_url = url + "container/{0}/{1}".format(master_container['container_name'],app)
-    start_app_on_container_task(full_url, master_host, master_container, app, app_files, global_hdfs_data)
+    def on_app_start():
+        enable_guards()
+        if download_input: change_app_state_in_db(url, app, "running")
+
+    task_callbacks = {"Template app files in temporary directory": on_app_start}
+    if download_input: task_callbacks["Get requested data size"] = on_download_start
+
+    ## Scaling services were re-enabled in the background after deploying the containers, wait for them once the app has started (or failed)
+    wait_scaling_services = wait_scaling_services or (lambda: None)
+    try:
+        master_job_id, download_time = bigdata_playbooks.setup_hadoop_and_start_app(list(new_containers.keys()), app, app_files, formatted_app_containers, master_host,
+                                                                                   master_container['container_name'], hadoop_resources["regular"], global_hdfs_data, task_callbacks)
+    except Exception:
+        try:
+            wait_scaling_services()
+        except Exception as scaling_error:
+            print("Error enabling scaling services: {0}".format(str(scaling_error)))
+        raise
+    wait_scaling_services()
 
     # Wait for master container to finish
-    wait_for_app_on_container_task(master_host, master_container, app)
+    wait_for_app_on_container_task(master_host, master_container, app, master_job_id)
 
     if global_hdfs_data:
         ## Upload generated output data from local HDFS to global one

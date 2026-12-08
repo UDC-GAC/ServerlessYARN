@@ -127,10 +127,8 @@
   tags: never, extend_lv
 
 ## Containers
-- name: Initializing State Database - containers
-  shell: "python3 {{ scripts_dir }}/state_database/add_containers.py {{ containers_info | replace(' ','') | quote }} {{ main_config }} {{ app_name if app_name is defined else '' }}"
-  args:
-    executable: /bin/bash
+## Note: when deploying containers from the web interface, this is done in playbooks/start_containers_playbook.yml (tag 'add_containers_to_db')
+- import_tasks: "{{ container_tasks }}/state_db_add_containers.yml"
   tags: start_containers
 
 - name: Guardian - Set power model

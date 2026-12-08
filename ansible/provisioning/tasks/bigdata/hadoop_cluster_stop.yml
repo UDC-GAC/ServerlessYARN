@@ -1,5 +1,7 @@
-## Gracefully stop the Hadoop cluster (HDFS + YARN, and RBF router if used) from the master container
+## Gracefully stop the master services of the Hadoop cluster (HDFS + YARN, and RBF router if used) in the master container
 ## Tags: stop_hadoop_cluster
+## The daemons are stopped individually (instead of using 'stop-yarn.sh' and 'stop-dfs.sh'), so passwordless SSH between containers is not required
+## The worker daemons (DataNode and NodeManager) are stopped afterwards on each worker container (see 'stop_app' in manage_app_on_container.yml)
 
 - name: Stop hadoop cluster
   block:
@@ -8,10 +10,10 @@
       shell: "sudo {{ singularity_command_alias }} exec instance://{{ master_container }} su - {{ user_info.user_name }} -c \
         'cd $HADOOP_HOME \
         {% if global_hdfs and hdfs_mode == 'rbf' %}
-          && bin/hdfs --daemon stop dfsrouter \ 
+          ; bin/hdfs --daemon stop dfsrouter \
         {% endif %}
-        && sbin/stop-yarn.sh \
-        && sbin/stop-dfs.sh \
+        ; bin/yarn --daemon stop resourcemanager \
+        ; bin/hdfs --daemon stop namenode \
         '"
       args:
         executable: /bin/bash

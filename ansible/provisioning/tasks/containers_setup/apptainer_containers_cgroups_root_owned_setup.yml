@@ -45,28 +45,18 @@
           set_fact:
             dns_ip: "{{ dns_resolved_ip.stdout }}"
 
-    - name: Create directories to bind to containers
-      shell: "
-        {% for item in containers_info %}
-          {% if item.host == inventory_hostname %}
-            {% set container_bind_dir = item.disk_path if item.disk_path is defined else [bind_dir, item.container_name] | join('/') %}
-            mkdir -p {{ container_bind_dir }} &&
-          {% endif %}
-        {% endfor %}true"
-      args:
-        executable: /bin/bash
-
     - name: Check containers status
       shell: "sudo {{ singularity_command_alias }} instance list -j"
       args:
         executable: /bin/bash
       register: apptainer_list_output
 
-    - name: Start apptainer containers
+    - name: Create directories to bind to containers and start apptainer containers
       shell: "
         {% for item in containers_info -%}
           {% if item.host == inventory_hostname and item.container_name not in ((apptainer_list_output.stdout | from_json)['instances'] | default([]) | map(attribute='instance') | list) -%}
             {% set container_bind_dir = item.disk_path if item.disk_path is defined else [bind_dir, item.container_name] | join('/') %}
+              mkdir -p {{ container_bind_dir }} && \
               sudo {{ singularity_command_alias }} instance start -C --net \
                 --network \
                 {% if not 'expose_ptp' in item -%}

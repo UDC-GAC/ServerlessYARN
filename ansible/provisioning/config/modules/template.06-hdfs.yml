@@ -12,6 +12,7 @@ reserve_server_for_master: yes
 # Debug HDFS
 display_hdfs: yes ## display the HDFS filesystem on the 'hdfs' web view
 display_global_hdfs_app: no ## display the global hdfs app info on the 'hdfs' web view
+hadoop_ssh_setup: no ## set up passwordless SSH between the containers of Hadoop clusters (not required by the platform, it slows down their startup)
 
 # used for HDFS frontend container to map the namenode port with a local port within the server node
 local_namenode_port: 55555
@@ -36,9 +37,8 @@ hdfs_replication_mode: hdfs_patch
 hdfs_mode: rbf
 
 # data size threshold when moving data between global and local HDFSs
-## if data size is lower than threshold  --> run a simple get/put data transfer
+## if data size is lower than threshold  --> run a simple copy between both HDFS clusters (hdfs dfs -cp)
 ## if data size is higher than threshold --> run distcp
-## by default the threshold is set to 2g to leverage the tmpfs of the containers and avoid disk I/O
 distcp_threshold: 2g
 
 # distcp executable to use when transfering more than 'distcp_threshold' of data between global and local HDFSs

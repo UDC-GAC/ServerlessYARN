@@ -1,0 +1,6 @@
+## Add containers to the State Database of ServerlessContainers (and subscribe them to an app, if 'app_name' is defined)
+## Requires 'containers_info' (list of dictionaries with the container info, see scripts/state_database/add_containers.py)
+- name: Initializing State Database - containers
+  shell: "python3 {{ scripts_dir }}/state_database/add_containers.py {{ containers_info | replace(' ','') | quote }} {{ main_config }} {{ app_name if app_name is defined else '' }}"
+  args:
+    executable: /bin/bash

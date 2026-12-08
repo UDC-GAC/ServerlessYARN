@@ -1,4 +1,4 @@
-# Start an app on a container
+# Manage apps on containers (setup network, start/wait/stop apps, Big Data clusters, ...)
 - hosts: nodes
   become: no
   any_errors_fatal: yes
@@ -19,10 +19,11 @@
     - "{{ main_config }}"
 
   vars:
-    - jid_file: "{{ ansible_async_dir }}/{{ container }}.jid"
     - singularity_env_file: "/.singularity.d/env/90-environment.sh"
-    - container_bind_dir: "{{ [bind_dir, container] | join('/') if container is defined }}"
+    - container_bind_dir: "{{ [bind_dir, container] | join('/') if container is defined }}" ## single container operations (e.g., 'stop_app')
     - app_tmpdir: "{{ tmpdir }}/{{ app_name }}"
+    - app_files_tmpdir: "{{ app_tmpdir }}/app_files" ## templated app files shared by all the containers when starting the app
+    - runtime_files_template_excludes: ["*.jar", "*.zip", "*.tar", "*.rar", "*.gz", "*.bz2", "*.xz", "*.7z", "*.tgz"] ## runtime files that are copied without templating
 
   environment:
     BDWATCHDOG_PATH: "{{ bdwatchdog_path }}"
@@ -36,8 +37,17 @@
     tags: always
 
   ##############################################################################
-  ## Generic apps
+  ## The generic and Big Data (Hadoop / Spark / HDFS) tasks are interleaved, since order matters when several tags are run together, e.g.,
+  ##   setup_network -> start_zookeeper -> setup_hadoop -> copy_files
+  ##   setup_network -> setup_hadoop -> download_to_local -> start_app
   ##############################################################################
+
+  ## [Big Data] Tags: download_to_local, upload_to_global
+  ## The size of the data to transfer is requested first (async), as it only depends on the source HDFS, which is already running
+  ## Thus, its latency is hidden behind the setup of the app (e.g., the startup of its Hadoop cluster)
+  - import_tasks: "{{ bigdata_tasks }}/hdfs_data_transfer.yml"
+    vars:
+      hdfs_transfer_step: request
 
   ## Setup network
   - name: Setup network on containers
@@ -103,124 +113,108 @@
       - containers_info: "{{ containers_info_str | replace('\n','') | replace(' ','') }}"
     tags: never, setup_network
 
-  ## Copy app files
-  - name: Copy app files to container
-    block:
-      - name: Copy app files already on container if there was an installation
-        when: "install_script != ''"
-        shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c 'cp -pr /opt/{{ app_dir | basename }}/* {{ bind_dir_on_container }}'"
-        args:
-          executable: /bin/bash
-        failed_when: false
+  ## [Big Data] Tags: start_zookeeper
+  - import_tasks: "{{ bigdata_tasks }}/zookeeper_start.yml"
 
-      - name: Create temporary directory to store templated config files
-        delegate_to: localhost
-        run_once: yes
-        file:
-          path: "{{ app_tmpdir }}/{{ container }}"
-          state: directory
-          owner: "{{ user_info.user_name }}"
+  ## [Big Data] Tags: setup_hadoop, setup_hdfs
+  - import_tasks: "{{ bigdata_tasks }}/hadoop_cluster_setup.yml"
 
-      - block:
-          - name: Get valid runtime files for templating
-            find:
-              paths: "{{ runtime_files_src }}/"
-              recurse: yes
-              file_type: file
-              excludes: "*.jar,*.zip,*.tar,*.rar,*.gz,*.bz2,*.xz,*.7z,*.tgz"
-            register: files_to_template
-
-          ## rsync is called directly instead of using the synchronize module: synchronize always writes to the inventory host (a node in this play),
-          ## 'delegate_to' only changes the host where rsync runs (the source side)
-          ## Files to be templated are excluded (they are written by the next task), so they are not overwritten on each run
-          ## (--delete removes files no longer in the source, except excluded ones; --checksum compares by content; --omit-dir-times avoids
-          ## reporting directories as changed after templating; --itemize-changes lists changes to report 'changed' accurately)
-          ## Note: rsync interprets '*', '?' and '[' in excluded paths as wildcards
-          - name: Copy runtime files subdirectory in temporary directory
-            command:
-              argv: "{{ ['rsync', '--archive', '--delete', '--checksum', '--omit-dir-times', '--itemize-changes']
-                        + (['--dry-run'] if ansible_check_mode else [])
-                        + (files_to_template.files | map(attribute='path') | map('relpath', runtime_files_src) | map('regex_replace', '^', '--exclude=/') | list)
-                        + [runtime_files_src + '/', runtime_files_dest + '/'] }}"
-            check_mode: false # rsync runs with --dry-run in check mode
-            register: runtime_files_sync
-            changed_when: runtime_files_sync.stdout | length > 0
-
-          - name: Template runtime files and store in temporary directory
-            template:
-              src: "{{ file.path }}"
-              dest: "{{ runtime_files_dest }}/{{ file.path | relpath(runtime_files_src + '/') }}"
-            loop: "{{ files_to_template.files }}"
-            loop_control:
-              loop_var: file
-              label: "{{ file.path }}"
-
-        ## When stopping, runtime files are only needed if there is a stop script to run
-        when: "runtime_files != '' and ('start_app' in ansible_run_tags or stop_script | default('') != '')"
-        delegate_to: localhost
-        run_once: yes
-        vars:
-          runtime_files_src: "{{ apps_dir }}/{{ app_dir }}/{{ runtime_files }}"
-          runtime_files_dest: "{{ app_tmpdir }}/{{ container }}/{{ runtime_files | basename }}"
-
-      - name: Create output directory in container
-        when: output_dir is defined and output_dir != ""
-        file:
-          path: "{{ container_bind_dir }}/{{ output_dir | basename }}"
-          state: directory
-
-    tags: never, start_app, stop_app
+  ## [Big Data] Tags: copy_files, download_to_local, upload_to_global
+  - import_tasks: "{{ bigdata_tasks }}/hdfs_data_transfer.yml"
+    vars:
+      hdfs_transfer_step: transfer
 
   ## Start
-  - name: Start app on container
+  ## The app is started on all the containers of 'containers_info_str', or only on those listed in 'start_app_containers' (container names)
+  ## e.g., Big Data apps are started only on their master container
+  ## The app files are templated only once (they are shared by all the containers), so container-specific variables (e.g., 'container') are not available
+  - name: Start app on containers
     block:
-      - name: Template app start script
+      ## Rendered all at once in the server (see plugins/action/render_templates.py), which also creates the temporary directory
+      - name: Template app files in temporary directory
         delegate_to: localhost
-        template:
-          src: "{{ apps_dir }}/{{ app_dir }}/{{ start_script }}"
-          dest: "{{ app_tmpdir }}/{{ container }}/"
-          mode: preserve
+        run_once: yes
+        render_templates:
+          files: "{{ [{'src': [apps_dir, app_dir, start_script] | join('/'), 'dest': [app_files_tmpdir, start_script | basename] | join('/')}]
+                     + ([{'src': templates_dir + '/containers/start_wrapper.sh', 'dest': app_files_tmpdir + '/start_wrapper.sh'}] if enable_app_callback else []) }}"
+          dirs: "{{ [runtime_files_dir] if runtime_files != '' else [] }}"
+        register: templated_runtime_files
 
-      - name: Copy start script wrapper
-        when: enable_app_callback
-        delegate_to: localhost
-        template:
-          src: "{{ templates_dir }}/containers/start_wrapper.sh"
-          dest: "{{ app_tmpdir }}/{{ container }}/"
-          mode: preserve
+      ## Non-templated runtime files
+      - import_tasks: "{{ util_tasks }}/sync_runtime_files.yml"
+        when: runtime_files != ''
+        vars:
+          runtime_files_dest: "{{ runtime_files_dir.dest }}"
+          templated_runtime_paths: "{{ templated_runtime_files.files | selectattr('dir', 'defined') | map(attribute='path') | list }}"
 
-      - name: Copy templated config files to remote container
+      - name: Copy app files to hosts
+        when: app_containers_on_host | length > 0
         synchronize:
-          src: "{{ app_tmpdir }}/{{ container }}/"
-          dest: "{{ container_bind_dir }}/"
+          src: "{{ app_files_tmpdir }}/"
+          dest: "{{ app_files_tmpdir }}/"
+          delete: yes
+          rsync_opts:
+            - "--mkpath"
 
-      - name: Execute start script on container
-        shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c 'source {{ singularity_env_file }} && nohup bash {{ bind_dir_on_container }}/{{ script_to_run }} </dev/null'"
+      ## A single exec in each container to copy the app files already installed on it (if any, errors are ignored as before) and create the output directory
+      ## Then, the templated app files are copied to its bind directory (afterwards, so they are not overwritten by the installed ones)
+      - name: Copy app files to containers
+        when: app_containers_on_host | length > 0
+        shell: |
+          {% for item in app_containers_on_host -%}
+            {% set container_bind_dir = item.disk_path if item.disk_path is defined else [bind_dir, item.container_name] | join('/') -%}
+            sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c '\
+              {% if install_script != '' %}cp -pr /opt/{{ app_dir | basename }}/* {{ bind_dir_on_container }} ; {% endif %}\
+              {% if output_dir | default('') != '' %}mkdir -p {{ bind_dir_on_container }}/{{ output_dir | basename }} && {% endif %}\
+              true' \
+            && cp -pr {{ app_files_tmpdir }}/. {{ container_bind_dir }}/ && \
+          {% endfor -%}
+          true
+        args:
+          executable: /bin/bash
+
+      ## One async job per container, so its completion can be checked independently (see 'wait_app')
+      - name: Execute start script on containers
+        shell: "sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c 'source {{ singularity_env_file }} && nohup bash {{ bind_dir_on_container }}/{{ script_to_run }} </dev/null'"
         args:
           executable: /bin/bash
         vars:
           script_to_run: "{{ 'start_wrapper.sh' if enable_app_callback else start_script|basename }}"
+        loop: "{{ app_containers_on_host }}"
+        loop_control:
+          label: "{{ item.container_name }}"
         async: 20800
         poll: 0
-        register: start_job
+        register: start_jobs
 
-      - name: Save job id to check status later
+      ## Returned to the web interface (as a fact) to check the status of the start scripts later, as {container_name: job_id}
+      - name: Gather start script job ids
         when: not enable_app_callback
-        delegate_to: localhost
-        copy:
-          content: "{{ start_job.ansible_job_id }}"
-          dest: "{{ jid_file }}"
-          owner: "{{ user_info.user_name }}"
+        run_once: yes
+        set_fact:
+          app_start_jobs: >-
+            {%- set jobs = {} -%}
+            {%- for host in ansible_play_hosts -%}
+              {%- for job in hostvars[host].start_jobs.results | default([]) if job.ansible_job_id is defined -%}
+                {%- set _ = jobs.update({job.item.container_name: job.ansible_job_id}) -%}
+              {%- endfor -%}
+            {%- endfor -%}
+            {{ jobs }}
 
+    vars:
+      - containers_info: "{{ containers_info_str | replace('\n','') | replace(' ','') }}"
+      - app_containers: "{{ containers_info | selectattr('container_name', 'in', start_app_containers) | list if start_app_containers is defined else containers_info }}"
+      - app_containers_on_host: "{{ app_containers | selectattr('host', 'equalto', inventory_hostname) | list }}"
+      - runtime_files_dir:
+          src: "{{ apps_dir }}/{{ app_dir }}/{{ runtime_files }}"
+          dest: "{{ app_files_tmpdir }}/{{ runtime_files | basename }}"
+          excludes: "{{ runtime_files_template_excludes }}"
     tags: never, start_app
 
   ## Wait
   - name: Wait for app container
+    ## 'start_job_id' is the async job id of the start script on the container, as returned when starting the app (see 'app_start_jobs')
     block:
-      - name: Read start script job id
-        set_fact:
-          start_job_id: "{{ lookup('file', jid_file) | trim }}"
-
       # Phase 1: Quick polling for fast-completing jobs (better for developing/debugging)
       - name: Wait until start script has finished - Quick poll for job completion
         async_status:
@@ -254,14 +248,48 @@
   ## Stop
   - name: Stop app on container
     block:
+      ## Big Data apps: the master daemons were already stopped (see tasks/bigdata/hadoop_cluster_stop.yml)
+      ## The worker daemons are stopped here, as each container is stopped on its own host (it does not require SSH between containers)
+      - name: Stop Hadoop worker daemons
+        when: "app_type is defined and app_type in bigdata_app_types and container != master_container | default('')"
+        shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c \
+          '$HADOOP_HOME/bin/yarn --daemon stop nodemanager ; $HADOOP_HOME/bin/hdfs --daemon stop datanode'"
+        args:
+          executable: /bin/bash
+        failed_when: false
+
+      - name: Copy app files already on container if there was an installation
+        when: "install_script != ''"
+        shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c 'cp -pr /opt/{{ app_dir | basename }}/* {{ bind_dir_on_container }}'"
+        args:
+          executable: /bin/bash
+        failed_when: false
+
+      - name: Create output directory in container
+        when: output_dir is defined and output_dir != ""
+        file:
+          path: "{{ container_bind_dir }}/{{ output_dir | basename }}"
+          state: directory
+
       # Run stop script if defined
+      ## The templated files are stored in a temporary directory of the server ('app_tmpdir/<container>'), and then copied to the container
       - block:
-        - name: Template app stop script
+        - name: Template app stop script and runtime files in temporary directory
           delegate_to: localhost
-          template:
-            src: "{{ apps_dir }}/{{ app_dir }}/{{ stop_script }}"
-            dest: "{{ app_tmpdir }}/{{ container }}/"
-            mode: preserve
+          run_once: yes
+          render_templates:
+            files:
+              - src: "{{ apps_dir }}/{{ app_dir }}/{{ stop_script }}"
+                dest: "{{ app_tmpdir }}/{{ container }}/{{ stop_script | basename }}"
+            dirs: "{{ [runtime_files_dir] if runtime_files != '' else [] }}"
+          register: templated_runtime_files
+
+        ## Non-templated runtime files
+        - import_tasks: "{{ util_tasks }}/sync_runtime_files.yml"
+          when: runtime_files != ''
+          vars:
+            runtime_files_dest: "{{ runtime_files_dir.dest }}"
+            templated_runtime_paths: "{{ templated_runtime_files.files | selectattr('dir', 'defined') | map(attribute='path') | list }}"
 
         - name: Copy templated config files to remote container
           synchronize:
@@ -285,6 +313,11 @@
           delay: 0.5
 
         when: stop_script is defined and stop_script != ""
+        vars:
+          runtime_files_dir:
+            src: "{{ apps_dir }}/{{ app_dir }}/{{ runtime_files }}"
+            dest: "{{ app_tmpdir }}/{{ container }}/{{ runtime_files | basename }}"
+            excludes: "{{ runtime_files_template_excludes }}"
 
       - name: Clean container config files from temporary directory
         delegate_to: localhost
@@ -292,6 +325,26 @@
         file:
           path: "{{ app_tmpdir }}/{{ container }}/"
           state: absent
+
+      ## Files templated when starting the app (shared by all its containers) and Hadoop config files templated when setting up its cluster
+      ## Only these subdirectories are removed, as the app temporary directory may still be used by the other containers of the app being stopped
+      - name: Clean app files shared by all the containers from temporary directories
+        block:
+          - name: Clean app files from temporary directory in server
+            delegate_to: localhost
+            run_once: yes
+            file:
+              path: "{{ item }}"
+              state: absent
+            loop: "{{ shared_tmpdirs }}"
+
+          - name: Clean app files from temporary directory in host
+            file:
+              path: "{{ item }}"
+              state: absent
+            loop: "{{ shared_tmpdirs }}"
+        vars:
+          shared_tmpdirs: "{{ [app_files_tmpdir] + ([app_tmpdir + '/hadoop_conf'] if app_type is defined and app_type in bigdata_app_types else []) }}"
 
       # Stop java snitcher
       - name: Stop java snitcher
@@ -391,27 +444,12 @@
       running_containers: "{{ (apptainer_list_output.stdout | from_json)['instances'] | default([]) | map(attribute='instance') | list }}"
     tags: never, remove_network_peers
 
-  ##############################################################################
-  ## Big Data (Hadoop / Spark / HDFS)
-  ## Order matters when several tags are run together, e.g.,
-  ##   setup_network -> start_zookeeper -> setup_hadoop -> copy_files
-  ##############################################################################
-
-  ## Tags: start_zookeeper
-  - import_tasks: "{{ bigdata_tasks }}/zookeeper_start.yml"
-
-  ## Tags: setup_hadoop, setup_hdfs
-  - import_tasks: "{{ bigdata_tasks }}/hadoop_cluster_setup.yml"
-
-  ## Tags: copy_files, download_to_local, upload_to_global
-  - import_tasks: "{{ bigdata_tasks }}/hdfs_data_transfer.yml"
-
-  ## Tags: stop_hadoop_cluster
+  ## [Big Data] Tags: stop_hadoop_cluster
   - import_tasks: "{{ bigdata_tasks }}/hadoop_cluster_stop.yml"
 
-  ## Tags: create_dir_on_hdfs, remove_file_from_hdfs, add_file_to_hdfs, get_file_from_hdfs,
+  ## [Big Data] Tags: create_dir_on_hdfs, remove_file_from_hdfs, add_file_to_hdfs, get_file_from_hdfs,
   ##       set_hdfs_replication, get_hdfs_filesystem
   - import_tasks: "{{ bigdata_tasks }}/hdfs_file_ops.yml"
 
-  ## Tags: get_hdfs_block_locations
+  ## [Big Data] Tags: get_hdfs_block_locations
   - import_tasks: "{{ bigdata_tasks }}/hdfs_data_locality.yml"

@@ -53,7 +53,11 @@
       delegate_to: localhost
       run_once: yes
 
-    - import_tasks: "{{ container_tasks }}/lxd_containers_setup.yml"
+    ## Included (not imported) so that it is skipped as a single task when not using LXC, instead of evaluating and skipping each of its tasks
+    - include_tasks:
+        file: "{{ container_tasks }}/lxd_containers_setup.yml"
+        apply:
+          tags: start_containers
       when: "container_engine == 'lxc'"
       tags: start_containers
       vars:
@@ -189,4 +193,12 @@
               {%- endfor -%}
               {{ containers_info }}
         - resources: "{{ ['cpu', 'mem'] + (['disk'] if disk_capabilities and disk_scaling else []) + (['energy'] if power_budgeting else []) }}"
+        - containers_info: "{{ containers_info_str | replace('\n','') | replace(' ','') }}"
+
+    ## Add the containers to the State Database (and to their app, if any) right after initializing their limits
+    ## Explicitly requested with its own tag when deploying containers from the web interface (it requires 'containers_info_str'),
+    ## so it is done in the same playbook run instead of running playbooks/launch_playbook.yml afterwards
+    - import_tasks: "{{ container_tasks }}/state_db_add_containers.yml"
+      tags: never, add_containers_to_db
+      vars:
         - containers_info: "{{ containers_info_str | replace('\n','') | replace(' ','') }}"

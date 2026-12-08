@@ -42,7 +42,30 @@ def run_adhoc(hosts, module, module_args=None, extravars=None, ignore_failure=Fa
     if status[1] != 0 and not ignore_failure:
         raise Exception("Ad-hoc command has failed on hosts {0}, with module {1} and module_args {2}. Please consult Celery log under services/celery for further details".format(hosts, module, module_args))
 
-def run_playbook(playbook_name, tags=None, limit=None, extravars=None, ignore_failure=False):
+def _get_task_callbacks_handler(task_callbacks, callback_errors):
+    """
+    Create an ansible-runner event handler that calls the callbacks of 'task_callbacks' ({task name: callable}) when their task succeeds
+    Each callback is called only once (i.e., for the first host where the task succeeds), from the process running the playbook
+    Successful results are used instead of task starts, as tasks are started (and then skipped) even if their conditions are not met
+    Errors raised by the callbacks are stored in 'callback_errors' so the playbook is not interrupted
+    """
+    pending_callbacks = dict(task_callbacks)
+
+    def event_handler(event):
+        if pending_callbacks and event.get('event') == 'runner_on_ok':
+            task_name = event.get('event_data', {}).get('task')
+            callback = pending_callbacks.pop(task_name, None)
+            if callback is not None:
+                try:
+                    callback()
+                except Exception as e:
+                    logger.error(f"Error in callback for task '{task_name}': {e}")
+                    callback_errors.append((task_name, e))
+        return True ## keep the event (it is stored and processed after the run)
+
+    return event_handler
+
+def run_playbook(playbook_name, tags=None, limit=None, extravars=None, ignore_failure=False, task_callbacks=None):
     """
     Args:
         playbook_name (str): playbook to run
@@ -50,6 +73,13 @@ def run_playbook(playbook_name, tags=None, limit=None, extravars=None, ignore_fa
         limit (list): list of hosts on which the playbook will be run
         extravars (dict): dictionary of extra variables
         ignore_failure (bool): do not raise an exception if an error is triggered runing the playbook
+        task_callbacks (dict): functions to call when some tasks succeed (on any host), as {task name: callable without arguments}
+            e.g., to update the state of an app in the StateDatabase at some point of a playbook that runs several steps
+            They are called synchronously as the events of the playbook are processed, so they should be quick
+            If any of them fails, the playbook is not interrupted, but the (first) error is raised once it finishes
+    Returns:
+        output (dict): facts set by the playbook and stdout of tasks (as '<task name>_stdout')
+        task_timings (dict): duration of each task (in seconds)
     """
 
     ## Playbook running setup
@@ -65,7 +95,9 @@ def run_playbook(playbook_name, tags=None, limit=None, extravars=None, ignore_fa
     )
 
     rc.prepare()
-    r = Runner(config=rc)
+    callback_errors = []
+    event_handler = _get_task_callbacks_handler(task_callbacks, callback_errors) if task_callbacks else None
+    r = Runner(config=rc, event_handler=event_handler)
     status = r.run()
 
     if status[1] != 0 and not ignore_failure:
@@ -84,6 +116,10 @@ def run_playbook(playbook_name, tags=None, limit=None, extravars=None, ignore_fa
         logger.error(f"{'#'*80}\n")
 
         raise Exception("Playbook {0} has failed on hosts {1}, with tags {2}. Please consult Celery log under services/celery for further details".format(playbook_name, limit, tags))
+
+    if callback_errors:
+        task_name, error = callback_errors[0]
+        raise Exception("Callback for task '{0}' of playbook {1} has failed: {2}".format(task_name, playbook_name, error)) from error
 
     # Create a dict to store ouptut variables
     ouptut = {}

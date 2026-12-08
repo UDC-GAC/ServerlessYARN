@@ -62,8 +62,9 @@ if __name__ == "__main__":
                 couchdb_up = False
             finally:
                 tries += 1
-                time.sleep(COUCHDB_INIT_WAIT)
                 print("StateDatabase is {0}".format("up" if couchdb_up else "down. Retrying..."))
+                # Only wait before retrying
+                if not couchdb_up and tries < COUCHDB_INIT_TRIES: time.sleep(COUCHDB_INIT_WAIT)
 
         if handler.database_exists(database):
             try:

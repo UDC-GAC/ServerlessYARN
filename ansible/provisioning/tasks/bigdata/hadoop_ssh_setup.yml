@@ -1,0 +1,41 @@
+## Passwordless SSH between the containers of a Hadoop cluster (from the master container to the rest)
+## Not required by the platform (Hadoop daemons are started/stopped individually in each container), so it is only set up if 'hadoop_ssh_setup' is enabled,
+## for debugging purposes (e.g., to SSH from the master container to the workers or to use the start/stop-*.sh scripts of Hadoop)
+## Included from tasks/bigdata/hadoop_cluster_setup.yml, which provides 'containers_info'
+
+- name: Update ssh known_hosts on master container & Move master container ssh public key
+  when: inventory_hostname == master_host
+  shell: "sudo {{ singularity_command_alias }} exec instance://{{ master_container }} su - {{ user_info.user_name }} -c \
+    'ssh-keyscan -t rsa `hostname` >> ~/.ssh/known_hosts \
+    && ssh-keyscan -t rsa -f $HADOOP_CONF_DIR/workers >> ~/.ssh/known_hosts \
+    && cp ~/.ssh/id_rsa.pub {{ bind_dir_on_container }}/{{ master_container }}.pub'"
+  args:
+    executable: /bin/bash
+
+- name: Create temporary app directory on hosts for ssh public key
+  file:
+    path: "{{ app_ssh_keys_dir }}/{{ app_name }}/"
+    state: directory
+
+- name: Copy master container ssh public key to hosts
+  delegate_to: "{{ master_host }}" # this will push from master_host to each host, i.e., a remote host to remote host copy
+  vars:
+    ansible_ssh_extra_args: "" ## required to avoid failure; synchronize and delegating to hosts other than 'localhost' introduce unexpected interactions
+    master_container_info: "{{ containers_info | selectattr('container_name', 'equalto', master_container) | first }}"
+    master_container_bind_path: "{{ master_container_info.disk_path if master_container_info.disk_path is defined else [bind_dir, master_container] | join('/') }}"
+  synchronize:
+    src: "{{ master_container_bind_path }}/{{ master_container }}.pub"
+    dest: "{{ app_ssh_keys_dir }}/{{ app_name }}/{{ master_container }}.pub"
+
+- name: Copy and append master container ssh public key to the other containers
+  shell: "{% for item in containers_info %}
+    {% if item.host == inventory_hostname and item.container_name != master_container %}
+    {% set container_bind_dir = item.disk_path if item.disk_path is defined else [bind_dir, item.container_name] | join('/') %}
+    cp {{ app_ssh_keys_dir }}/{{ app_name }}/{{ master_container }}.pub {{ container_bind_dir }}/{{ master_container }}.pub && \
+    sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c \
+    'cat {{ bind_dir_on_container }}/{{ master_container }}.pub >> ~/.ssh/authorized_keys \
+    && rm {{ bind_dir_on_container }}/{{ master_container }}.pub' &&
+    {% endif  %}
+    {% endfor %}true"
+  args:
+    executable: /bin/bash

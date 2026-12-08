@@ -34,6 +34,11 @@ global_hdfs_open_ports: [8020, 9866, 9867, 2181]
 # Ports of the app containers that the global HDFS containers can reach (data transfers between global and local HDFS)
 local_hdfs_ports_for_global_hdfs: [8020, 9866, 9867]
 
+## JVM options for short-lived Hadoop client commands (e.g., 'hdfs dfs -mkdir/-ls/-du/-rm', 'hdfs fsck'), set through HADOOP_CLIENT_OPTS
+## Only the C1 compiler and the serial GC are used, which reduces the JVM startup and warm-up time (~1s per command)
+## Not intended for daemons nor for commands that move large amounts of data (e.g., 'hdfs dfs -cp', distcp), which benefit from C2 and parallel GC
+hadoop_short_cmd_jvm_opts: "-XX:TieredStopAtLevel=1 -XX:+UseSerialGC"
+
 ## Framework versions
 hadoop_version: 3.4.2
 spark_version: 3.4.3

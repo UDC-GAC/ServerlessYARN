@@ -175,37 +175,66 @@ def convert_strings_to_numbers(data):
     else:
         return data
 
-def manage_scaling_services(enable, skip_ansible=True):
+def manage_scaling_services(enable, skip_ansible=True, wait=True):
+    """
+    Enable/disable the scaling services. If 'wait' is False, the services are managed in the background and a function
+    is returned to wait for them later (it raises an exception if any of them failed), so other work can be done meanwhile
+    """
     if skip_ansible:
         sc_path = settings.VARS_CONFIG['serverless_containers_path']
         services = ["Scaler", "Guardian", "Rebalancer"] + (["EnergyController"] if settings.PLATFORM_CONFIG["power_budgeting"] else [])
         script = "activate.sh" if enable else "deactivate.sh"
 
-        # Deactivate services in parallel
+        # Manage services in parallel
         processes = []
         for service in services:
             p = subprocess.Popen(["bash", f"{sc_path}/scripts/orchestrator/{service}/{script}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             processes.append((service, p))
 
         # Wait for output to check there is no errors
-        for service, p in processes:
-            out, err = p.communicate()
-            print("{0} {1} using local scripts: {2}".format("Activating" if enable else "Deactivating", service, out.decode("utf-8")))
-            if p.returncode != 0:
-                extracted_error = err.decode("utf-8")
-                if extracted_error.strip() == "":
-                    extracted_error = "Please consult Celery log under services/celery for further details"
-                raise Exception("Error managing scaling service {0} (enable={1}): {2}".format(service, enable, extracted_error))
+        def wait_for_services():
+            for service, p in processes:
+                out, err = p.communicate()
+                print("{0} {1} using local scripts: {2}".format("Activating" if enable else "Deactivating", service, out.decode("utf-8")))
+                if p.returncode != 0:
+                    extracted_error = err.decode("utf-8")
+                    if extracted_error.strip() == "":
+                        extracted_error = "Please consult Celery log under services/celery for further details"
+                    raise Exception("Error managing scaling service {0} (enable={1}): {2}".format(service, enable, extracted_error))
     else:
-        run_playbooks.manage_scaling_services(enable=enable)
+        def wait_for_services(): run_playbooks.manage_scaling_services(enable=enable)
+
+    if not wait: return wait_for_services
+    wait_for_services()
+
+class PendingScalingServices:
+    """Callable to wait for the scaling services being managed in the background (if any), see scaling_services_disabled()"""
+    def __init__(self):
+        self._wait = None
+
+    def set(self, wait_function):
+        self._wait = wait_function
+
+    def __call__(self):
+        wait_function, self._wait = self._wait, None
+        if wait_function: wait_function()
 
 @contextmanager
-def scaling_services_disabled():
+def scaling_services_disabled(wait_on_enable=True):
+    """
+    Disable the scaling services within the context, and enable them again on exit
+    If 'wait_on_enable' is False, they are enabled in the background (unless an exception is raised within the context): the yielded object
+    must be called afterwards to wait for them (e.g., after running other tasks in the meantime)
+    """
     manage_scaling_services(enable=False)
+    pending_services = PendingScalingServices()
     try:
-        yield
-    finally:
+        yield pending_services
+    except BaseException:
         manage_scaling_services(enable=True)
+        raise
+    else:
+        pending_services.set(manage_scaling_services(enable=True, wait=wait_on_enable))
 
 
 ## Adds
@@ -413,17 +442,18 @@ def manage_app_with_user_in_db(full_url, app, user, operation):
         raise Exception("Reached max tries when adding {0} to user {1}".format( app, user))
 
 @shared_task
-def wait_for_app_on_container_task(host, container, app):
-    run_playbooks.wait_for_app_on_container(host, container['container_name'])
+def wait_for_app_on_container_task(host, container, app, start_job_id):
+    run_playbooks.wait_for_app_on_container(host, container['container_name'], start_job_id)
 
 
 @shared_task
 def start_app_on_container_task(full_url, host, container, app, app_files, global_hdfs_data=None):
+    """Start the app on a single container, returning the async job id of its start script (to wait for it later)"""
     bind_path = ""
     if 'disk_path' in container:
         bind_path = container['disk_path']
 
-    run_playbooks.start_app_on_container(host, container['container_name'], app, app_files, bind_path, global_hdfs_data)
+    return run_playbooks.start_app_on_container(host, container['container_name'], app, app_files, bind_path, global_hdfs_data)
 
 ## Start containers
 @shared_task
@@ -463,6 +493,11 @@ def start_containers_task_v2(new_containers, container_resources, disks):
 
 
 def deploy_app_containers(url, new_containers, app, app_files, container_resources, disk_assignation, app_type=None):
+    """
+    Deploy the containers of an app and add them to the StateDatabase
+    Returns the info of the deployed containers and a function to wait for the scaling services, which are re-enabled
+    in the background after deploying the containers (so the next steps to start the app are not delayed by them)
+    """
 
     added_containers = {}
 
@@ -514,12 +549,12 @@ def deploy_app_containers(url, new_containers, app, app_files, container_resourc
 
     if len(containers_info) == 0:
         # Nothing to do
-        return
+        return containers_info, lambda: None
 
     formatted_containers_info = str(containers_info).replace(' ', '')
 
     # Deploy containers through Ansible
-    with scaling_services_disabled():
+    with scaling_services_disabled(wait_on_enable=False) as wait_scaling_services:
         try:
             run_playbooks.start_containers_with_app(list(added_containers.keys()), formatted_containers_info, app, app_type, app_files)
         except Exception as e:
@@ -533,7 +568,7 @@ def deploy_app_containers(url, new_containers, app, app_files, container_resourc
             ## Then, throw the original exception as the start app process must stop here
             raise e
 
-    return containers_info
+    return containers_info, wait_scaling_services
 
 
 ## Start Apps
@@ -656,23 +691,27 @@ def start_app_task(self, assignation_requirements, url, app, app_files, containe
     change_app_state_in_db(url, app, "running")
 
     app_containers = None
+    wait_scaling_services = lambda: None
     try:
-        # Deploy all the containers in the remote hosts
-        app_containers = deploy_app_containers(url, new_containers, app, app_files, container_resources, disk_assignation, app_type)
+        # Deploy all the containers in the remote hosts (scaling services are re-enabled in the background meanwhile)
+        app_containers, wait_scaling_services = deploy_app_containers(url, new_containers, app, app_files, container_resources, disk_assignation, app_type)
 
-        # Setup containers network to enable communications between containers
-        setup_containers_network_task(url, app, app_containers, new_containers)
+        # Setup containers network to enable communications between containers and start app inside all the containers
+        app_start_jobs = setup_network_and_start_app_on_containers(url, app, app_containers, new_containers, app_files)
 
-        # Start app inside all the containers
-        start_app_on_containers(url, app, app_containers, app_files)
+        wait_scaling_services()
 
     except Exception as e:
+        try:
+            wait_scaling_services()
+        except Exception as scaling_error:
+            print("[ROLLBACK] Error enabling scaling services: {0}".format(str(scaling_error)))
         rollback_start_flow(url, app, app_containers, app_files)
         raise e
 
     if not settings.PLATFORM_CONFIG['enable_app_callback']:
         # Wait for app to finish in all the containers
-        wait_for_app_on_containers(app, app_containers)
+        wait_for_app_on_containers(app, app_containers, app_start_jobs)
 
         end_time = timeit.default_timer()
         runtime = "{:.2f}".format(end_time-start_time)
@@ -681,12 +720,29 @@ def start_app_task(self, assignation_requirements, url, app, app_files, containe
         # Destroy all the containers and remove them from ServerlessContainers
         remove_containers_from_app(url, app_containers, app, app_files)
 
+def enable_containers_guard_in_db(url, app_containers):
+    # Containers are allowed to be scaled from now on, as the app is going to start running
+    for container in app_containers:
+        enable_container_guard_in_db(url, container['container_name'])
+
 @shared_task
 def setup_containers_network_task(url, app, app_containers, new_containers):
     # Setup networks for a group of containers belonging to the same app
     # app_containers example = [{'container_name':'host1-cont0','host':'host1','cpu_max':200,'disk':'disk_0',...},{'container_name':'host2-cont0','host':'host2',...}]
     formatted_app_containers = str(app_containers).replace(' ', '')
     run_playbooks.setup_network_on_containers(list(new_containers.keys()), formatted_app_containers, app)
+
+@shared_task
+def setup_network_and_start_app_on_containers(url, app, app_containers, new_containers, app_files):
+    """
+    Setup the network of the app containers and start the app inside all of them in a single playbook run
+    The containers are guarded right before the app is started (once its files are templated)
+    Returns the async job ids of the start scripts as {container_name: job_id}
+    """
+    formatted_app_containers = str(app_containers).replace(' ', '')
+    task_callbacks = {"Template app files in temporary directory": lambda: enable_containers_guard_in_db(url, app_containers)}
+
+    return run_playbooks.setup_network_and_start_app(list(new_containers.keys()), formatted_app_containers, app, app_files, task_callbacks)
 
 @shared_task
 def subscribe_containers_to_app(url, app, app_containers):
@@ -697,29 +753,15 @@ def subscribe_containers_to_app(url, app, app_containers):
             add_container_to_app_in_db(full_url, container['container_name'], app)
 
 @shared_task
-def wait_for_app_on_containers(app, app_containers):
-    # Create a task for each container in charge of starting the app inside them
+def wait_for_app_on_containers(app, app_containers, app_start_jobs):
+    # Create a task for each container in charge of waiting for the app inside them
+    # 'app_start_jobs' contains the async job ids of the start scripts, as {container_name: job_id}
     tasks = []
     for container in app_containers:
-        wait_task = wait_for_app_on_container_task.si(container['host'], container, app)
+        if container['container_name'] not in app_start_jobs:
+            raise Exception("Start script job id not found for container {0} of app {1}".format(container['container_name'], app))
+        wait_task = wait_for_app_on_container_task.si(container['host'], container, app, app_start_jobs[container['container_name']])
         tasks.append(wait_task)
-
-    result = group(tasks)()
-    while not result.ready():
-        time.sleep(1)
-    result.get()
-
-
-@shared_task
-def start_app_on_containers(url, app, app_containers, app_files):
-    # Create a task for each container in charge of starting the app inside them
-    tasks = []
-    for container in app_containers:
-        full_url = url + "container/{0}/{1}".format(container['container_name'], app)
-        # Containers are allowed to be scaled from now on, as the app is going to start running
-        enable_container_guard_in_db(url, container['container_name'])
-        start_task = start_app_on_container_task.si(full_url, container['host'], container, app, app_files)
-        tasks.append(start_task)
 
     result = group(tasks)()
     while not result.ready():

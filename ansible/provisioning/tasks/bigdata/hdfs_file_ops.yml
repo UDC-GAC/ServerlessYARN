@@ -1,11 +1,13 @@
 ## Operations on HDFS files and filesystem
 ## Tags: create_dir_on_hdfs, remove_file_from_hdfs, add_file_to_hdfs, get_file_from_hdfs,
 ##       set_hdfs_replication, get_hdfs_filesystem
+## Metadata-only commands use the JVM options of short-lived commands (HADOOP_CLIENT_OPTS, see vars/bigdata.yml), unlike data transfers (put/get)
+## and the replication change (it waits until the replication is done)
 
 - name: Create directory on HDFS
   when: dest_path is defined and dest_path != ''
   shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c \
-    '$HADOOP_HOME/bin/hdfs dfs -mkdir -p {{ dest_path }} \
+    'export HADOOP_CLIENT_OPTS=\"{{ hadoop_short_cmd_jvm_opts }}\" && $HADOOP_HOME/bin/hdfs dfs -mkdir -p {{ dest_path }} \
     {% if hdfs_mode == 'rbf' %}&& $HADOOP_HOME/bin/hdfs dfsrouteradmin -add {{ dest_path }} ns-{{ global_hdfs_app_name | replace('_','-') }} {{ dest_path }}{% endif %}
     '"
   args:
@@ -14,7 +16,7 @@
 
 - name: Remove file from HDFS
   when: dest_path is defined and dest_path != ''
-  shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c '$HADOOP_HOME/bin/hdfs dfs -rm -r {{ dest_path }}'"
+  shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c 'HADOOP_CLIENT_OPTS=\"{{ hadoop_short_cmd_jvm_opts }}\" $HADOOP_HOME/bin/hdfs dfs -rm -r {{ dest_path }}'"
   args:
     executable: /bin/bash
   tags: never, remove_file_from_hdfs
@@ -59,6 +61,6 @@
   tags: never, get_hdfs_filesystem
   when: inventory_hostname == namenode_host
   shell: "sudo {{ singularity_command_alias }} exec instance://{{ namenode_container_name }} su - {{ user_info.user_name }} -c \
-    '$HADOOP_HOME/bin/hdfs dfs -ls -R -h /'"
+    'HADOOP_CLIENT_OPTS=\"{{ hadoop_short_cmd_jvm_opts }}\" $HADOOP_HOME/bin/hdfs dfs -ls -R -h /'"
   args:
     executable: /bin/bash

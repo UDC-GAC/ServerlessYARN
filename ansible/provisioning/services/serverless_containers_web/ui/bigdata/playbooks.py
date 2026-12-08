@@ -5,6 +5,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 from serverlessyarn_utils.manage_ansible import run_playbook
+from ui.domain.run_playbooks import get_app_start_jobs
 
 ## Big Data (Hadoop / Spark / HDFS) specific calls to Ansible playbooks
 
@@ -62,21 +63,37 @@ def get_file_from_hdfs(host_name, namenode_container, file_to_download, dest_pat
         "frontend_container": frontend_container
     })
 
-def setup_hadoop_network_with_global_hdfs(host_names, app_name, app_files, containers_info, master_host, master_container, hadoop_conf, global_hdfs_data):
-
+def setup_hadoop_and_start_app(host_names, app_name, app_files, containers_info, master_host, master_container, hadoop_conf, global_hdfs_data=None, task_callbacks=None):
+    """
+    Single playbook run to start a Hadoop app (in order): setup the network of its containers, setup and start its Hadoop cluster,
+    download its input data from the global HDFS (if any) and start the app on the master container
+    The size of the input data is requested to the global HDFS at the beginning, so it is ready when the data transfer starts
+    Returns the async job id of the start script on the master container and the time taken by the data transfer (download)
+    """
     extravars = {
         "app_name": app_name,
         "containers_info_str": containers_info,
         "master_host": master_host,
-        "master_container": master_container
+        "master_container": master_container,
+        "start_app_containers": [master_container]
     }
     extravars.update(app_files)
     extravars.update(hadoop_conf)
-    extravars.update(global_hdfs_data)
 
-    tags = ["setup_network", "setup_hadoop"]
+    tags = ["setup_network", "setup_hadoop", "start_app"]
+    limit = list(host_names)
+    if global_hdfs_data:
+        extravars.update(global_hdfs_data)
+        ## The data transfers are run from the global NameNode container
+        if global_hdfs_data["namenode_host"] not in limit: limit.append(global_hdfs_data["namenode_host"])
+        if global_hdfs_data.get("global_input", "") != "": tags.append("download_to_local")
 
-    run_playbook(playbook_name="manage_app_on_container.yml", tags=tags, limit=(host_names + [global_hdfs_data["namenode_host"]]), extravars=extravars)
+    output, task_timings = run_playbook(playbook_name="manage_app_on_container.yml", tags=tags, limit=limit, extravars=extravars, task_callbacks=task_callbacks)
+
+    master_job_id = get_app_start_jobs(output).get(master_container)
+    download_time = get_hdfs_transfer_time(task_timings) if "download_to_local" in tags else 0
+
+    return master_job_id, download_time
 
 
 def get_hdfs_transfer_time(task_timings):
@@ -84,19 +101,6 @@ def get_hdfs_transfer_time(task_timings):
     for task_name in ['Get input data', 'Put input data into target HDFS', 'Remove file in temporary location', 'Transfer data']:
         if task_name in task_timings: transfer_time += task_timings[task_name]
     return transfer_time
-
-def download_global_hdfs_data_to_local(master_host, master_container, global_hdfs_data, containers_info):
-
-    extravars = {
-        "master_host": master_host,
-        "master_container": master_container,
-        "containers_info_str": containers_info
-    }
-    extravars.update(global_hdfs_data)
-
-    _, task_timings = run_playbook(playbook_name="manage_app_on_container.yml", tags=["download_to_local"], limit=[global_hdfs_data['namenode_host']], extravars=extravars)
-
-    return get_hdfs_transfer_time(task_timings)
 
 def upload_local_hdfs_data_to_global(master_host, master_container, global_hdfs_data, containers_info):
 
