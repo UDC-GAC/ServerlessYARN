@@ -26,7 +26,7 @@
         executable: /bin/bash
       vars:
         frontend_name: "{{ hdfs_frontend_container_name }}"
-        network: "{{ 'ptp,' if mode == 'ipvlan' else '' }}{{ mode }}_{{ groups['platform_management'][0] }}"
+        network: "{{ 'ptp,' if mode == 'ipvlan' else '' }}{{ server_cni_network }}"
         extra_network_args: "portmap={{ local_namenode_port }}:{{ frontend_port }}/tcp"
 
 

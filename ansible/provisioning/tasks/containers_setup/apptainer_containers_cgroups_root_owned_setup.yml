@@ -76,8 +76,8 @@
         chdir: "{{ installation_path }}"
         executable: /bin/bash
       vars:
-        network: "{{ mode }}_{{ inventory_hostname }}{{ ',ptp' if mode == 'ipvlan' else '' }}"
-        exposed_ptp_network: "{{ 'ptp,' if mode == 'ipvlan' else '' }}{{ mode }}_{{ inventory_hostname }}"
+        network: "{{ cni_network }}{{ ',ptp' if mode == 'ipvlan' else '' }}"
+        exposed_ptp_network: "{{ 'ptp,' if mode == 'ipvlan' else '' }}{{ cni_network }}"
 
     - name: Setup host resolution in containers + HOME directory for regular user and change cgroups permissions
       shell: "

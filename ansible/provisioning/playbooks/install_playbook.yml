@@ -1,6 +1,6 @@
-# Setup server
-- name: Install requisites in server node
-  hosts: localhost
+# Setup nodes + server
+- name: Install requisites in nodes and server
+  hosts: "{{ 'nodes' if server_as_host else 'platform_management,nodes' }}"
   become: "{{ virtual_mode }}"
   any_errors_fatal: yes
   gather_facts: yes
@@ -12,6 +12,55 @@
     - es_udc_gac.smart_sharedfs
   module_defaults:
     synchronize: "{{ global_module_defaults.synchronize }}" ## this gets resolved to ansible.posix.synchronize, not custom plugins
+    es_udc_gac.smart_sharedfs.synchronize: "{{ global_module_defaults.synchronize }}"
+
+  vars_files:
+    - paths.yml
+    - "{{ main_vars }}"
+    - "{{ defaults }}"
+    - "{{ main_config }}"
+
+  environment:
+    HOME: "{{ lookup('env', 'HOME') }}"
+    INSTALLATION_PATH: "{{ installation_path }}"
+
+  tasks:
+    - import_tasks: "{{ util_tasks }}/get_user_ids.yml"
+      tags: always
+
+    - import_tasks: "{{ install_tasks }}/create_installation_dir.yml"
+
+    - name: Include time sync tasks
+      include_tasks: "{{ install_tasks }}/time_sync.yml"
+      when: virtual_mode
+
+    - block:
+      - name: Include apptainer setup tasks
+        include_tasks:
+          file: "{{ install_tasks }}/apptainer_setup.yml"
+          apply:
+            tags: install_apptainer
+        when: virtual_mode
+        tags: install_apptainer
+
+      - name: Include network setup tasks
+        include_tasks: "{{ install_tasks }}/network_setup.yml"
+      when: container_engine == 'apptainer'
+
+    - import_tasks: "{{ install_tasks }}/serverless_containers_setup.yml"
+
+# Setup server
+- name: Install requisites in server node
+  hosts: localhost
+  become: "{{ virtual_mode }}"
+  any_errors_fatal: yes
+  gather_facts: yes
+  gather_subset: ## prevent gathering all facts
+    - "mounts"
+  collections:
+    - es_udc_gac.smart_sharedfs
+  module_defaults:
+    synchronize: "{{ global_module_defaults.synchronize }}"
     es_udc_gac.smart_sharedfs.synchronize: "{{ global_module_defaults.synchronize }}"
 
   vars_files:
@@ -33,36 +82,38 @@
     - import_tasks: "{{ util_tasks }}/get_user_ids.yml"
       tags: always
 
-    - import_tasks: "{{ install_tasks }}/create_installation_dir.yml"
-    - import_tasks: "{{ install_tasks }}/time_sync.yml"
-      when: virtual_mode
-
-    - import_tasks: "{{ install_tasks }}/data_server_setup.yml"
+    - name: Include data server setup tasks
+      include_tasks:
+        file: "{{ install_tasks }}/data_server_setup.yml"
+        apply:
+          tags: setup_data_server, restart_services
       tags: setup_data_server, restart_services
       when: local_data_server
 
-    - import_tasks: "{{ install_tasks }}/apptainer_setup.yml"
-      when: "virtual_mode and container_engine == 'apptainer'"
-      tags: install_apptainer
-
     - import_tasks: "{{ install_tasks }}/couchdb_setup.yml"
-    - import_tasks: "{{ install_tasks }}/bdwatchdog_setup.yml"
-      when: deploy_local_opentsdb
 
-    - import_tasks: "{{ install_tasks }}/serverless_containers_setup.yml"
+    - name: Include BDWatchdog setup tasks
+      include_tasks: "{{ install_tasks }}/bdwatchdog_setup.yml"
+      when: deploy_local_opentsdb
+      tags: restart_services
+
     - import_tasks: "{{ install_tasks }}/serverlessyarn_services_setup.yml"
 
     - block:
-      - import_tasks: "{{ install_tasks }}/mongodb_setup.yml"
+      - name: "[Power Budgeting] Include MongoDB setup tasks"
+        include_tasks:
+          file: "{{ install_tasks }}/mongodb_setup.yml"
+          apply:
+            tags: setup_mongodb, setup_smartwatts, setup_selfwatts
         tags: setup_mongodb, setup_smartwatts, setup_selfwatts
 
-      - import_tasks: "{{ install_tasks }}/power_meter_setup.yml"
+      - name: "[Power Budgeting] Include power meter setup tasks"
+        include_tasks:
+          file: "{{ install_tasks }}/power_meter_setup.yml"
+          apply:
+            tags: setup_power_meter
         tags: setup_power_meter
       when: "power_budgeting"
-
-    ## Force a refresh on the Ansible fact cache just in case the installation changed something relevant (e.g., mounts)
-    - name: Clear gathered facts
-      meta: clear_facts
 
 # Setup nodes
 - name: Install requisites in hosts
@@ -92,61 +143,36 @@
     - import_tasks: "{{ util_tasks }}/get_user_ids.yml"
       tags: always
 
-    - import_tasks: "{{ install_tasks }}/create_installation_dir.yml"
-    - import_tasks: "{{ install_tasks }}/time_sync.yml"
-      when: virtual_mode
-
-    - import_tasks: "{{ install_tasks }}/apptainer_setup.yml"
-      when: "virtual_mode and container_engine == 'apptainer'"
-      tags: install_apptainer
-
-    - import_tasks: "{{ install_tasks }}/serverless_containers_setup.yml"
-
-    - import_tasks: "{{ install_tasks }}/lxd_setup.yml"
+    - name: Include LXD setup tasks
+      include_tasks: "{{ install_tasks }}/lxd_setup.yml"
       when: "virtual_mode and container_engine == 'lxc'"
 
     - block:
-      - import_tasks: "{{ install_tasks }}/lvm_setup.yml"
+      - name: Include LVM setup tasks
+        include_tasks: "{{ install_tasks }}/lvm_setup.yml"
         when: create_lvm
-      - import_tasks: "{{ install_tasks }}/measure_disks_bandwidth.yml"
-        when: disk_capabilities and disk_scaling
+        tags: create_lv, remove_lv, extend_lv
+
+      - name: Include measure disk bandwidth tasks
+        include_tasks:
+          file: "{{ install_tasks }}/measure_disks_bandwidth.yml"
+          apply:
+            tags: extend_lv, add_disks
+        when: disk_scaling
         tags: extend_lv, add_disks
       when: disk_capabilities
 
-    - import_tasks: "{{ install_tasks }}/tcp_tracker_setup.yml"
+    - name: Include TCP tracker setup tasks
+      include_tasks: "{{ install_tasks }}/tcp_tracker_setup.yml"
       when: disk_capabilities and disk_scaling and global_hdfs
 
-    - import_tasks: "{{ install_tasks }}/power_sensor_setup.yml"
+    - name: Include power sensor setup tasks
+      include_tasks:
+        file: "{{ install_tasks }}/power_sensor_setup.yml"
+        apply:
+          tags: setup_power_sensor
       when: "power_budgeting"
       tags: setup_power_sensor
-
-# Setup nodes + server
-- name: Install requisites in nodes and server
-  hosts: platform_management,nodes
-  become: "{{ virtual_mode }}"
-  any_errors_fatal: yes
-  gather_facts: yes
-  gather_subset: ## prevent gathering all facts
-    - "mounts"
-  collections:
-    - es_udc_gac.smart_sharedfs
-  module_defaults:
-    synchronize: "{{ global_module_defaults.synchronize }}"
-    es_udc_gac.smart_sharedfs.synchronize: "{{ global_module_defaults.synchronize }}"
-
-  vars_files:
-    - paths.yml
-    - "{{ main_vars }}"
-    - "{{ defaults }}"
-    - "{{ main_config }}"
-
-  environment:
-    HOME: "{{ lookup('env', 'HOME') }}"
-    INSTALLATION_PATH: "{{ installation_path }}"
-
-  tasks:
-    - import_tasks: "{{ install_tasks }}/network_setup.yml"
-      when: "container_engine == 'apptainer'"
 
     ## Force a refresh on the Ansible fact cache just in case the installation changed something relevant (e.g., mounts)
     - name: Clear gathered facts

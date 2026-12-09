@@ -48,6 +48,13 @@ bind_dir_name: singularity_binds
 bind_dir: "{{ bind_path }}/{{ bind_dir_name }}"
 bind_dir_on_container: /opt/bind
 
+## Container networks (Apptainer CNI)
+# Network of each machine, named after the machine rather than the inventory host, since the server may appear
+# under two inventory names ('platform_server' and, with 'server_as_host' enabled, its hostname in 'nodes')
+cni_network: "{{ mode }}_{{ ansible_host | default(inventory_hostname) }}"
+# Network of the server machine, for tasks delegated to localhost (where inventory_hostname is still the play host)
+server_cni_network: "{{ mode }}_{{ hostvars[groups['platform_management'][0]].ansible_host | default(groups['platform_management'][0]) }}"
+
 ## Java version (used by Big Data images, but also available to generic apps)
 openjdk_version: 8
 

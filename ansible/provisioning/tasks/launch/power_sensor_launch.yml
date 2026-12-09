@@ -72,7 +72,7 @@
     # TODO: Check if it is better to pin sensor to core 0 (--cpuset-cpus 0 --cpus 0.5)
     - name: Start power sensor apptainer container
       shell: "sudo {{ singularity_command_alias }} instance start -C --net \
-              --network {{ mode }}_{{ inventory_hostname }}{{ extra_connection }} \
+              --network {{ cni_network }}{{ extra_connection }} \
               --bind /proc:/host_proc \
               --bind /sys:/sys \
               --bind {{ sensor_reporting_path }}:/reporting \

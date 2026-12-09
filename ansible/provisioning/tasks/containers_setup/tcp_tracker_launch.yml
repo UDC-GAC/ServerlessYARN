@@ -50,7 +50,7 @@
           executable: /bin/bash
         vars:
           image_path: "{{ images_dist_dir }}/tcpconnect_tracker.sif"
-          network: "{{ mode }}_{{ inventory_hostname }}{{ ',ptp' if mode == 'ipvlan' else '' }}"
+          network: "{{ cni_network }}{{ ',ptp' if mode == 'ipvlan' else '' }}"
 
       - name: Wait for tracker to start
         pause:

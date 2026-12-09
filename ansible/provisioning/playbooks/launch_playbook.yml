@@ -33,9 +33,13 @@
     - import_tasks: "{{ util_tasks }}/get_tmux_sessions.yml"
       tags: restart_services, start_opentsdb, start_data_server
 
-    - import_tasks: "{{ launch_tasks }}/opentsdb_launch.yml"
+    - name: Include OpenTSDB launch tasks
+      include_tasks:
+        file: "{{ launch_tasks }}/opentsdb_launch.yml"
+        apply:
+          tags: start_opentsdb
       when: deploy_local_opentsdb
-      tags: start_opentsdb
+      tags: start_opentsdb, restart_services
 
     - import_tasks: "{{ launch_tasks }}/serverless_containers_launch.yml"
       vars:
@@ -77,14 +81,26 @@
       tags: restart_services
 
     - block:
-      - import_tasks: "{{ launch_tasks }}/mongodb_launch.yml"
-        tags: start_mongodb,start_power_meter
+      - name: "[Power Budgeting] Include MongoDB launch tasks"
+        include_tasks:
+          file: "{{ launch_tasks }}/mongodb_launch.yml"
+          apply:
+            tags: start_mongodb, start_power_meter
+        tags: start_mongodb, start_power_meter
 
-      - import_tasks: "{{ launch_tasks }}/power_meter_launch.yml"
+      - name: "[Power Budgeting] Include power meter launch tasks"
+        include_tasks:
+          file: "{{ launch_tasks }}/power_meter_launch.yml"
+          apply:
+            tags: start_power_meter
         tags: start_power_meter
       when: "power_budgeting"
 
-    - import_tasks: "{{ launch_tasks }}/data_server_launch.yml"
+    - name: Include data server launch tasks
+      include_tasks:
+        file: "{{ launch_tasks }}/data_server_launch.yml"
+        apply:
+          tags: start_data_server, restart_services
       tags: start_data_server, restart_services
       when: local_data_server
 
@@ -109,10 +125,18 @@
     - "{{ main_config }}"
 
   tasks:
-    - import_tasks: "{{ launch_tasks }}/power_sensor_launch.yml"
+    - name: Include power sensor launch tasks
+      include_tasks:
+        file: "{{ launch_tasks }}/power_sensor_launch.yml"
+        apply:
+          tags: start_power_sensor
       when: "power_budgeting"
-      tags: start_power_sensor
+      tags: start_power_sensor, restart_power_sensor
 
-    - import_tasks: "{{ launch_tasks }}/disk_atop_launch.yml"
+    - name: Include disk atop launch tasks
+      include_tasks:
+        file: "{{ launch_tasks }}/disk_atop_launch.yml"
+        apply:
+          tags: restart_services
       when: disk_capabilities
       tags: restart_services

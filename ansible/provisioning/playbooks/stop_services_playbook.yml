@@ -123,7 +123,7 @@
     tags: clean_couchdb
 
 # Stop services from server and nodes
-- hosts: platform_management,nodes
+- hosts: "{{ 'nodes' if server_as_host else 'platform_management,nodes' }}"
   become: no
   any_errors_fatal: yes
   gather_facts: yes

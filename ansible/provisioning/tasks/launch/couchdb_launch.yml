@@ -29,6 +29,8 @@
 
 ## This assumes that the container engine in question is already installed in the server node
 - name: Start couchdb inside a container
+  when: "not virtual_mode"
+  become: no
   block:
     - name: Start couchdb inside an apptainer/singularity container
       block:
@@ -92,6 +94,3 @@
       debug:
         msg: 'Couchdb inside a lxc container not yet supported'
       when: "container_engine == 'lxc'"
-
-  when: "not virtual_mode"
-  become: no

@@ -3,16 +3,23 @@
   shell: "ip -f inet addr show {{ iface }} | sed -En -e 's/.*inet ([0-9.]+).*/\\1/p'"
   register: iface_ip
 
+## Stored as a fact so the other hosts of the play can read it through hostvars (play vars are not available there)
+## The server may appear under two inventory names ('platform_server' and, with 'server_as_host' enabled, its hostname in 'nodes'),
+## so networks are set up per machine rather than per inventory host
+- name: Get machine name
+  set_fact:
+    machine_name: "{{ ansible_host | default(inventory_hostname) }}"
+
 - name: Copy script
   copy:
     src: "{{ scripts_dir }}/network/get_subnets.py"
     dest: "{{ installation_path }}/get_subnets.py"
 
 - name: Get subnets
-  shell: "python3 {{ installation_path }}/get_subnets.py {{ subnet }} {{ hostlist }} {{ iface_ip_list }}"
+  shell: "python3 {{ installation_path }}/get_subnets.py {{ subnet }} {{ machine_ips.keys() | join(',') }} {{ machine_ips.values() | join(',') }}"
   vars:
-    hostlist: "{{ play_hosts | replace('[','') | replace(']','') | replace(', ',',') }}"
-    iface_ip_list: "{{ ansible_play_hosts | map('extract', hostvars, 'iface_ip') | map(attribute='stdout') | list | replace('[','') | replace(']','') | replace(', ',',') }}"
+    ## One entry per machine: inventory hosts on the same machine (e.g., the server when 'server_as_host' is enabled) collapse into one
+    machine_ips: "{{ dict(ansible_play_hosts | map('extract', hostvars, 'machine_name') | zip(ansible_play_hosts | map('extract', hostvars, ['iface_ip', 'stdout']))) }}"
   args:
     executable: /bin/bash
   register: subnet_dict 
@@ -40,15 +47,15 @@
     apptainer_config_path: "{{ apptainer_config_file.stdout | dirname }}"
 
 - name: Setup network plugin config
-  when: item.key == inventory_hostname
+  when: item.key == machine_name
   template:
     src: "{{ templates_dir }}/containers/cni/cni_{{ mode }}_network.conflist"
-    dest: "{{ apptainer_config_path }}/network/{{ mode }}_{{ inventory_hostname }}.conflist"
+    dest: "{{ apptainer_config_path }}/network/{{ cni_network }}.conflist"
   with_dict: "{{ subnet_dict.stdout }}"
   vars:
     rangeStart: "{{ item.value.rangeStart }}"
     rangeEnd: "{{ item.value.rangeEnd }}"
-    hostname: "{{ inventory_hostname }}"
+    hostname: "{{ machine_name }}" ## sets the network name inside the file, which must match 'cni_network'
   loop_control:
     label: "Range: {{ rangeStart }} -- {{ rangeEnd }}"
 
@@ -56,7 +63,7 @@
 # bridge and ptp require host routes to reach containers on other hosts, which needs root access to modify the routing table of the hosts
 # This is unlikely to be granted on a physical cluster, so routes are only set up in virtual mode (bridge and ptp are intended for testing purposes only)
 - name: Setup routes
-  when: virtual_mode and (mode == 'bridge' or mode == 'ptp') and item.key != inventory_hostname
+  when: virtual_mode and (mode == 'bridge' or mode == 'ptp') and item.key != machine_name
   shell: "ip route replace {{ item.value.subnet }} via {{ item.value.iface_ip }} dev {{ iface }}"
   args:
      executable: /bin/bash

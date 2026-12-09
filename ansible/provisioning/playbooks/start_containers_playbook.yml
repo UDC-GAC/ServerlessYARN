@@ -54,7 +54,8 @@
       run_once: yes
 
     ## Included (not imported) so that it is skipped as a single task when not using LXC, instead of evaluating and skipping each of its tasks
-    - include_tasks:
+    - name: Include LXD tasks
+      include_tasks:
         file: "{{ container_tasks }}/lxd_containers_setup.yml"
         apply:
           tags: start_containers
@@ -70,7 +71,8 @@
         ## app_mapping is defined at play level (it is also used by tcp_tracker_launch.yml)
       block:
         ## Image creation (images are only rebuilt if their build inputs or their parent images changed)
-        - include_tasks: "{{ container_tasks }}/apptainer_container_image_setup.yml" # beware of the differences of 'include_tasks' vs 'import_tasks', such as tagging
+        - name: Include container image creation tasks
+          include_tasks: "{{ container_tasks }}/apptainer_container_image_setup.yml" # beware of the differences of 'include_tasks' vs 'import_tasks', such as tagging
           loop: "{{ reverse_image_dependencies }}"
           tags: create_app, setup_hdfs
           vars:
@@ -128,8 +130,10 @@
           vars:
             frontend_port: 44444
 
-    - import_tasks: "{{ container_tasks }}/tcp_tracker_launch.yml"
+    - name: Include TCP tracker launch tasks
+      include_tasks: "{{ container_tasks }}/tcp_tracker_launch.yml"
       when: disk_capabilities and disk_scaling and global_hdfs
+      tags: build_tcp_tracker, start_tcp_tracker, stop_tcp_tracker, restart_services
 
     - import_tasks: "{{ container_tasks }}/node_rescaler_launch.yml"
 

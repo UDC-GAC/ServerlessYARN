@@ -7,7 +7,8 @@ from math import log
 sys.argv.pop(0) # discard name of topology script from argv list as we just want IP addresses
 
 subnet = ipaddress.ip_network("{{ subnet }}")
-number_of_hosts = int("{{ groups['nodes'] | length }}")
+# Same split as scripts/network/get_subnets.py: one subnet per machine, including the server (which is only part of 'nodes' if 'server_as_host' is enabled)
+number_of_hosts = int("{{ groups['nodes'] | length + (0 if server_as_host else 1) }}")
 
 number_of_subnets = 1<<(number_of_hosts-1).bit_length()
 subnets = list(subnet.subnets(prefixlen_diff=int(log(number_of_subnets,2))))
