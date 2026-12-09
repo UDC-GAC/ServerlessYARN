@@ -18,15 +18,25 @@
             <li>
                 <button class="accordion">{{ item.name }}</button>
                 Heartbeat: {{ item.heartbeat_human }}
-                {% if item.alive %}
-                    <div class="alert success little">
-                        Service OK
-                    </div>
-                {% else %}
-                    <div class="alert little">
-                        Service seems down
-                    </div>
-                {% endif %}
+                <!-- Service status: alive and active / alive and not active / not alive -->
+                <div class="service_status">
+                    {% if item.alive %}
+                        {% if item.active %}
+                            <div class="alert success little">
+                                Service OK
+                            </div>
+                        {% else %}
+                            <div class="alert disabled little">
+                                Service disabled
+                            </div>
+                        {% endif %}
+                        {% include 'functions/switch.html' with switch_url="service_switch" item_name=item.name switch_name="service_switch" switch_prefix="service" state=item.active on_state_label="Disable" off_state_label="Enable" %}
+                    {% else %}
+                        <div class="alert little">
+                            Service seems down
+                        </div>
+                    {% endif %}
+                </div>
 
                 <div class="panel">
                     <HR>
@@ -34,13 +44,7 @@
                     <p>Config: </p>
                     <table class="data_table">
                         {% for config,values in item.config.items %}
-                            {% if config == "ACTIVE" %}
-                                <tr>
-                                    {% include 'functions/switch.html' with switch_url="service_switch" item_name=item.name switch_name="service_switch" switch_prefix="service" cell_name="ACTIVE" state=values on_state_label="Deactivate" off_state_label="Activate" %}
-                                </tr>
-                            {% else %}
-                                <tr> <td>{{ config }}</td><td>{{ values }}</td> </tr>
-                            {% endif %}
+                            <tr> <td>{{ config }}</td><td>{{ values }}</td> </tr>
                         {% endfor %}
                     </table>
                     <p></p>

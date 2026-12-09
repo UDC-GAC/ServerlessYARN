@@ -72,6 +72,10 @@ def services(request):
         except Exception:
             item['alive'] = False
 
+        # The ACTIVE parameter is shown in the status bar instead of the general config
+        active = item['config'].pop('ACTIVE', False)
+        item['active'] = active is True or str(active).lower() == "true"
+
     config_errors = checkInvalidConfig()
 
     # Remove not recognized services

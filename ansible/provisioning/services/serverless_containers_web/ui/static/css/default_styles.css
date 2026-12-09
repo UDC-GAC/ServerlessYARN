@@ -267,11 +267,37 @@ a {
 .alert.info {background-color: #2196F3;}
 .alert.warning {background-color: #ff9800;}
 
+.alert.disabled {background-color: #9e9e9e;} /* Gray */
+
 .alert.little {
   padding: 5px;
   width: 70%;
   left: 15%;
   right: 15%
+}
+
+/* Service status bar with its enable/disable button next to it */
+.service_status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 15px;
+}
+
+/* The flex row already centers the bar, so the relative offset of .alert.little
+   (which would shift the bar over the button) is reset */
+.service_status .alert {
+  margin-bottom: 0;
+  left: auto;
+  right: auto;
+  min-width: 0;
+}
+
+.service_status form {
+  margin: 0;
+  flex: none;
+  white-space: nowrap;
 }
 
 /* The close button */
