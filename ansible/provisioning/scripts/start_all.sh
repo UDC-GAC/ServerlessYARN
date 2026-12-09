@@ -31,18 +31,21 @@ print_usage ()
     echo "Usage: $arg0 [-h --> print usage for help] \\"
     echo "       $blnk [-s --> skip inventory load]  \\"
     echo "       $blnk [-d --> reset disks]  \\" # reset disks in order to re-benchmark their performance (requires not skipping inventory load)
+    echo "       $blnk [-n --> no install]  \\" # skip the install playbook run (except external dependencies sync)
     echo "       $blnk [-y --> assume yes on confirmation prompts]" # e.g., to continue with LXC as container engine or bridge/ptp network modes without virtual mode in non-interactive runs
 }
 
 ## Script flags
 load_inventory_flag='true'
 reset_disks_flag='false'
+no_install_flag='false'
 assume_yes_flag='false'
 
-while getopts 'shdy' flag; do
+while getopts 'shdny' flag; do
   case "${flag}" in
     s) load_inventory_flag='false' ;;
     d) reset_disks_flag='true' ;;
+    n) no_install_flag='true' ;;
     y) assume_yes_flag='true' ;;
     h) print_usage
        exit 0 ;;
@@ -205,9 +208,16 @@ load_inventory_file ()
 
 run_ansible_playbooks ()
 {
-    print_banner "Installing necessary services and programs"
-    ansible-playbook ${PLAYBOOK_DIR}/install_playbook.yml -i $ANSIBLE_INVENTORY
-    echo "Install Done!"
+    if [ "$no_install_flag" = false ]
+    then
+        print_banner "Installing necessary services and programs"
+        ansible-playbook ${PLAYBOOK_DIR}/install_playbook.yml -i $ANSIBLE_INVENTORY
+        echo "Install Done!"
+    else
+        print_banner "Skipping installation step, only synchronizing external dependencies"
+        ansible-playbook ${PLAYBOOK_DIR}/install_playbook.yml -i $ANSIBLE_INVENTORY -t restart_services
+        echo "Sync Done!"
+    fi
 
     source /etc/environment
     # Repeat the export command in case the /etc/environment file overwrites the PATH variable

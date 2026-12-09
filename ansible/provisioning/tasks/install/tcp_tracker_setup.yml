@@ -1,0 +1,12 @@
+- name: Install linux kernel images
+  when: virtual_mode
+  become: yes
+  block:
+    - name: Gather facts
+      gather_facts:
+
+    - name: Install headers via APT
+      apt:
+        name: "linux-headers-{{ ansible_kernel }}"
+        state: latest
+        update_cache: yes

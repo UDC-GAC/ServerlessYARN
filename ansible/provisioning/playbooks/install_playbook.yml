@@ -113,6 +113,9 @@
         tags: extend_lv, add_disks
       when: disk_capabilities
 
+    - import_tasks: "{{ install_tasks }}/tcp_tracker_setup.yml"
+      when: disk_capabilities and disk_scaling and global_hdfs
+
     - import_tasks: "{{ install_tasks }}/power_sensor_setup.yml"
       when: "power_budgeting"
       tags: setup_power_sensor
