@@ -991,12 +991,28 @@ def get_container_deployment_info(container):
 
 def wait_for_tasks(tasks, polling_period=1):
     """
-    Wait for a list of already dispatched tasks to finish and return the errors raised by them.
+    Wait for a list of already dispatched and registered (register_task) tasks to finish and return the errors raised by them.
     Results are not retrieved through AsyncResult.get(), as Celery does not allow waiting for subtasks that way within a task.
+
+    NOTE: once the web interface shows a registered task as finished, both its registry entry and its result are removed (check get_pending_tasks),
+    and a task without result is reported as PENDING again by Celery. Therefore:
+      - Each task is checked out as soon as it is seen finished, instead of waiting for all the tasks to be finished at the same time
+      - A task whose registry entry has been removed is considered finished, as only finished tasks are removed from the registry.
+        Its result is no longer available, but any error raised by it has already been shown in the web interface
     """
-    while not all(task.ready() for task in tasks):
-        time.sleep(polling_period)
-    return [str(task.result) for task in tasks if task.failed()]
+    pending_tasks = {task.id: task for task in tasks}
+    errors = []
+    while pending_tasks:
+        for task_id, task in list(pending_tasks.items()):
+            if task.ready():
+                if task.failed(): errors.append(str(task.result))
+                del pending_tasks[task_id]
+            elif not redis_server.exists("{0}:{1}".format(redis_prefix, task_id)):
+                del pending_tasks[task_id]
+
+        if pending_tasks: time.sleep(polling_period)
+
+    return errors
 
 def remove_app_from_db(url, app, structure_type_url="apps"):
     full_url = url + structure_type_url + "/" + app
