@@ -20,7 +20,7 @@ def get_global_hdfs_app_files(app_name):
     for key in ['start_script', 'stop_script', 'install_script', 'install_files']: app_files[key] = ""
     return app_files
 
-def start_global_hdfs(request, app_name, url, resources, nn_container_prefix, dn_container_prefix, webdriver_state):
+def start_global_hdfs(request, app_name, url, resources, nn_container_prefix, dn_container_prefix):
     # Get host data
     data_json = getDbData(url)
     hosts = getHostsNames(data_json)
@@ -146,8 +146,6 @@ def start_global_hdfs(request, app_name, url, resources, nn_container_prefix, dn
         put_field_data['app']['resources'][resource] = {'max': resource_max, 'min': resource_min, 'guard': 'false'}
         put_field_data['app']['resources'][resource]['weight'] = def_weight
         put_field_data['limits']['resources'][resource] = {'boundary': def_boundary, 'boundary_type': def_boundary_type}
-
-    webdriver_state.__start_webdriver__()
 
     task = start_global_hdfs_task.delay(url, app_name, app_files, containers, virtual_cluster, put_field_data, hosts)
     print("Starting task with id {0}".format(task.id))

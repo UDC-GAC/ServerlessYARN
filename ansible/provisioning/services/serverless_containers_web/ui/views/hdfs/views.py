@@ -264,7 +264,7 @@ def manage_global_hdfs(request):
 
     state = request.POST['manage_global_hdfs']
     if state == "hdfs_on":
-        error = start_global_hdfs(request, app_name, url, resources, nn_container_prefix, dn_container_prefix, webdriver_state)
+        error = start_global_hdfs(request, app_name, url, resources, nn_container_prefix, dn_container_prefix)
     else:
         error = stop_global_hdfs(request, app_name, url, resources, nn_container_prefix, webdriver_state)
 
