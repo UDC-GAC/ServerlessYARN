@@ -22,15 +22,12 @@
 #    chdir: "{{ bdwatchdog_path }}/deployment/webviewer"
 #    executable: /bin/bash
 
-- name: Copy Script for creating metrics
-  copy:
-    src: "{{ serverless_containers_path }}/scripts/databases/create-rescaler-opentsdb-metrics.sh"
-    dest: "{{ bdwatchdog_path }}/deployment/metrics/opentsdb/create-rescaler-opentsdb-metrics.sh"
-    remote_src: yes
-    
 - name: Run metrics script
-  shell: bash create-rescaler-opentsdb-metrics.sh
+  shell: "bash {{ item }}"
   args:
     chdir: "{{ bdwatchdog_path }}/deployment/metrics/opentsdb/"
     executable: /bin/bash
+  with_items:
+    - "{{ bdwatchdog_path }}/MetricsFeeder/scripts/opentsdb/create-monitoring-opentsdb-metrics.sh"
+    - "{{ serverless_containers_path }}/scripts/databases/create-rescaler-opentsdb-metrics.sh"
   timeout: 300
