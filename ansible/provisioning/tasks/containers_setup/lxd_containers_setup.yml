@@ -49,10 +49,7 @@
   vars:
     builder_container: "{{ lxc_image_alias }}-builder"
     bdwatchdog_build_path: "{{ lxc_image_build_dir }}/BDWatchdog"
-    bdwatchdog_templated_files: # templated below, excluded from the copy to avoid overwriting them on each run
-      - MetricsFeeder/scripts/run_atop_stream.sh
-      - MetricsFeeder/scripts/run_atop_stream_with_java_translation.sh
-      - services_config.yml
+    bdwatchdog_image_services_config_template: services_config.yml # overrides the default template (container_services_config.yml) used by the Apptainer images, see NOTE below
     ## Rebuild decision (these are evaluated lazily, once 'lxc_image_info' and 'lxc_image_hash' are registered below)
     lxc_image_exists: "{{ lxc_image_info.rc == 0 }}"
     lxc_image_force_rebuild: "{{ 'lxc_base' in force_image_rebuild_list or 'all' in force_image_rebuild_list }}"
@@ -66,31 +63,38 @@
         path: "{{ lxc_image_build_dir }}"
         state: directory
 
+    ## Only a minimal copy is made, with the components used inside containers (see 'bdwatchdog_image_components' in vars/container_images.yml)
+    ## Generated files (written below) are neither copied nor deleted; files not in the minimal copy are deleted (--delete-excluded)
     - name: Copy BDWatchdog source for LXC image build
       synchronize:
         src: "{{ externals_dir }}/{{ bdwatchdog_repo }}/"
         dest: "{{ bdwatchdog_build_path }}/"
         recursive: true
         delete: true
-        rsync_opts: "{{ ['--exclude=.git'] + (bdwatchdog_templated_files | map('regex_replace', '^', '--exclude=/') | list) }}"
+        rsync_opts: "{{ ['--delete-excluded'] + bdwatchdog_image_rsync_filters }}"
 
-    - name: Copy BDWatchdog atop scripts to BDWatchdog source dir
-      template:
-        src: "{{ templates_dir }}/services/bdwatchdog/{{ file }}"
-        dest: "{{ bdwatchdog_build_path }}/MetricsFeeder/scripts/{{ file }}"
-      loop:
-        - run_atop_stream.sh
-        - run_atop_stream_with_java_translation.sh
-      loop_control:
-        loop_var: file
-
-    ## NOTE: this task hardcodes the OpenTSDB url to the current server IP
+    ## Generated files (see 'bdwatchdog_image_templated_files' and 'bdwatchdog_image_copied_files' in vars/container_images.yml)
+    ## NOTE: the services config of the LXC image ('bdwatchdog_image_services_config_template', set above) hardcodes the OpenTSDB url to the current server IP
     ## If an image with an outdated url exists, the image will be rebuild, as its hash will not match with the current installation
     ## However, a better approach would be to use a DNS service, as in the Apptainer counterpart
-    - name: Copy BDWatchdog services config to BDWatchdog source dir
+    - name: Template BDWatchdog generated files into BDWatchdog source dir
       template:
-        src: "{{ templates_dir }}/services/bdwatchdog/services_config.yml"
-        dest: "{{ bdwatchdog_build_path }}/services_config.yml"
+        src: "{{ file.src }}"
+        dest: "{{ bdwatchdog_build_path }}/{{ file.dest }}"
+      loop: "{{ bdwatchdog_image_templated_files }}"
+      loop_control:
+        loop_var: file
+        label: "{{ file.dest }}"
+
+    - name: Copy BDWatchdog generated files into BDWatchdog source dir
+      copy:
+        src: "{{ file.src }}"
+        dest: "{{ bdwatchdog_build_path }}/{{ file.dest }}"
+        mode: preserve
+      loop: "{{ bdwatchdog_image_copied_files }}"
+      loop_control:
+        loop_var: file
+        label: "{{ file.dest }}"
 
     - name: Copy LXC image definition script
       template:

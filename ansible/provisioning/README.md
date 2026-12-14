@@ -20,7 +20,9 @@ This directory contains the main code of the repository, including Ansible autom
 
 ## Container images
 
-Apptainer images are built by `tasks/containers_setup/apptainer_container_image_setup.yml` (imported from `playbooks/start_containers_playbook.yml`). Images are defined in `app_mapping` (see `start_containers_playbook.yml` and `vars/bigdata.yml`), where `image_dependency` sets the parent image an image is built upon (e.g., `base` -> `hadoop_app` -> `spark_app`).
+Apptainer images are built by `tasks/containers_setup/apptainer_container_image_setup.yml` (imported from `playbooks/start_containers_playbook.yml`). Images are defined in `app_mapping` (see `vars/container_images.yml`), where `image_dependency` sets the parent image an image is built upon (e.g., `base` -> `hadoop_app` -> `spark_app`).
+
+Container images (both the Apptainer base image and the LXC image) include a minimal copy of BDWatchdog in `/opt/BDWatchdog`, with only the components used inside containers: `MetricsFeeder/`, `TimestampsSnitch/` and `set_pythonpath.sh` (`bdwatchdog_image_components` in `vars/container_images.yml`), plus the generated `services_config.yml` and `README.md`, and `parallel_curl.sh` (moved from `deployment/metrics/` to the root of the copy). Changes in other BDWatchdog files do not trigger image rebuilds.
 
 Each image is only rebuilt when its build inputs change. These inputs are tracked by the `image_fingerprint` module (`plugins/modules/image_fingerprint.py`) and include:
 
@@ -30,7 +32,7 @@ Each image is only rebuilt when its build inputs change. These inputs are tracke
 
 The fingerprint of each image is stored in `<image name>.buildinfo.json`, next to the image. When an image is rebuilt, the previous one is kept in `images_cache_dir` (up to `image_cache_keep` builds per image), so going back to previous build inputs (e.g., reverting a change in the base image definition) restores the cached images instead of rebuilding them. Children images are only rebuilt when the fingerprint of their parent actually differs from the one they were built upon.
 
-The following variables (`vars/main.yml`) can be overridden with `-e`:
+The following variables (`vars/container_images.yml`) can be overridden with `-e`:
 
 - `force_image_rebuild`: comma-separated list of app types (or `all`) to rebuild even if their inputs did not change (e.g., to get updated packages); their children are rebuilt too.
 - `image_adopt_existing`: set to `true` to create the build info of existing images without rebuilding them (e.g., the first time this mechanism is used with already built images).

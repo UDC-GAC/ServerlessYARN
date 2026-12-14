@@ -1,0 +1,76 @@
+# Container images related variables
+images_build_dir: "{{ installation_path }}/apps"
+images_dist_dir: "{{ installation_path }}/images"
+images_cache_dir: "{{ installation_path }}/images_cache" # previous builds of each image, restored when going back to previous build inputs
+
+## Apptainer images (built by tasks/containers_setup/apptainer_container_image_setup.yml)
+## Optional keys: 'image_dependency' (parent image), 'install_extra_files', 'build_inputs' (extra files/directories to track
+## as build inputs, besides those imported in '%files') and 'build_inputs_exclude' (name patterns to ignore when hashing inputs)
+app_mapping: # definition files are relative to the templates directory
+  base:
+    definition_file: images/ubuntu_container.def
+    image: ubuntu_container.sif
+  generic_app:
+    definition_file: images/generic_app.def
+    image: "{{ app_dir|basename + '.sif' if app_dir is defined }}"
+    install_extra_files: "{{ app_dir if app_dir is defined }}" # directory relative to ansible/provisioning/apps
+    image_dependency: base
+  tcp_tracker:
+    definition_file: services/tcp_tracker/tcpconnect_tracker.def
+    image: tcpconnect_tracker.sif
+  # Big Data images
+  hadoop_app:
+    definition_file: bigdata/images/hadoop_app.def
+    image: hadoop_app.sif
+    install_extra_files: base/hadoop_app
+    image_dependency: base
+  spark_app:
+    definition_file: bigdata/images/spark_app.def
+    image: spark_app.sif
+    image_dependency: hadoop_app
+  hdfs_frontend:
+    definition_file: bigdata/images/hdfs_frontend.def
+    image: hdfs_frontend.sif
+    image_dependency: hadoop_app
+
+## Minimal copy of BDWatchdog included in container images (Apptainer base image and LXC image), keeping only the components used inside containers
+bdwatchdog_image_source_path: "{{ images_build_dir }}/base/BDWatchdog_source"
+bdwatchdog_image_components: # copied from the BDWatchdog repo (directories or files, relative to the repo root)
+  - MetricsFeeder
+  - TimestampsSnitch
+  - set_pythonpath.sh
+## Files written by the playbooks instead of copied from the repo, as {src: <source path>, dest: <path relative to the root of the copy>}
+bdwatchdog_image_templated_files:
+  - { src: "{{ templates_dir }}/services/bdwatchdog/run_atop_stream.sh",
+      dest: MetricsFeeder/scripts/run_atop_stream.sh
+    }
+  - { src: "{{ templates_dir }}/services/bdwatchdog/run_atop_stream_with_java_translation.sh",
+      dest: MetricsFeeder/scripts/run_atop_stream_with_java_translation.sh
+    }
+  - { src: "{{ templates_dir }}/services/bdwatchdog/{{ bdwatchdog_image_services_config_template }}",
+      dest: services_config.yml
+    }
+bdwatchdog_image_copied_files:
+  - { src: "{{ templates_dir }}/services/bdwatchdog/container_README.md", # simple README file that states that this is a minimal copy
+      dest: README.md
+    }
+  - { src: "{{ externals_dir }}/{{ bdwatchdog_repo }}/deployment/metrics/parallel_curl.sh",
+      dest: parallel_curl.sh
+    }
+bdwatchdog_image_services_config_template: container_services_config.yml # default services config baked into images (overridden for the LXC image)
+bdwatchdog_image_generated_files: "{{ (bdwatchdog_image_templated_files + bdwatchdog_image_copied_files) | map(attribute='dest') | list }}"
+## rsync filter rules to sync the minimal copy (to be used along with --delete --delete-excluded): generated files are protected from deletion
+## and not copied, components are copied and anything else is removed. Rules use '_' instead of a space, so they can be passed through synchronize's rsync_opts
+bdwatchdog_image_rsync_filters: >-
+  {{ (bdwatchdog_image_generated_files | map('regex_replace', '^', '--filter=P_/') | list)
+     + (bdwatchdog_image_generated_files | map('regex_replace', '^', '--exclude=/') | list)
+     + (bdwatchdog_image_components | map('regex_replace', '^', '--include=/') | list)
+     + (bdwatchdog_image_components | map('regex_replace', '$', '/***') | map('regex_replace', '^', '--include=/') | list)
+     + ['--exclude=*'] }}
+
+## Image rebuild control (see tasks/containers_setup/apptainer_container_image_setup.yml); these can be overridden with '-e'
+image_cache_keep: 1 # number of previous builds kept in cache per image (0 disables the cache)
+force_image_rebuild: [] # app types to rebuild even if their build inputs did not change, or 'all' (e.g., -e force_image_rebuild=base,hadoop_app); children images are rebuilt too
+force_image_rebuild_list: "{{ (force_image_rebuild.split(',') if force_image_rebuild is string else force_image_rebuild) | map('trim') | list }}"
+image_adopt_existing: false # adopt existing images without build info as they are (instead of rebuilding them), e.g., the first time image tracking is used
+image_input_excludes: [".git", "__pycache__", "*.pyc"] # file/directory name patterns ignored when hashing the files imported into images

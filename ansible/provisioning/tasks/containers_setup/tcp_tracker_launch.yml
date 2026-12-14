@@ -1,8 +1,8 @@
 - name: Install TCP tracker image
   tags: build_tcp_tracker
   block:
-    ## Built through the generic image setup ('tcp_tracker' is defined in app_mapping, see start_containers_playbook.yml),
-    ## so it is rebuilt whenever its definition or its parent (base) image changes
+    ## Built through the generic image setup ('tcp_tracker' is defined in app_mapping, see vars/container_images.yml),
+    ## so it is rebuilt whenever its definition changes
     - name: Build TCP tracker image if required
       include_tasks:
         file: "{{ container_tasks }}/apptainer_container_image_setup.yml"

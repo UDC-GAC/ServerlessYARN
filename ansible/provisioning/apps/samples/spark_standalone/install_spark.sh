@@ -23,7 +23,7 @@ wget -O $spark_download_file "http://${DATA_SERVER_IP}:${DATA_SERVER_PORT}/$spar
 {%- else -%}
 ### Take advantage of the parallel script included in BDWatchdog to speed up the download
 spark_download_dir=https://archive.apache.org/dist/spark/spark-{{ spark_version }}
-parallel_script_path=/opt/BDWatchdog/deployment/metrics/parallel_curl.sh
+parallel_script_path=/opt/BDWatchdog/parallel_curl.sh
 number_of_chunks=$(( $(nproc) * 2 ))
 bash $parallel_script_path $spark_download_dir/$spark_download_file $spark_download_file "${number_of_chunks}"
 {%- endif %}

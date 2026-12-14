@@ -46,40 +46,42 @@
     ##   --itemize-changes lists the changes, so the task only reports 'changed' when something was actually copied or deleted
 
     ## Copy BDWatchdog source (only imported by the base image)
+    ## Only a minimal copy is made, with the components used inside containers (see 'bdwatchdog_image_components' in vars/container_images.yml),
+    ## so changes in other BDWatchdog files do not trigger image rebuilds
     ## A dedicated directory is used so other playbooks syncing BDWatchdog do not modify the image build inputs
     - name: Copy BDWatchdog source files for image build ({{ item }})
       when: item == 'base'
       block:
+        ## Generated files (written below) are neither copied nor deleted; files not in the minimal copy are deleted (--delete-excluded)
         - name: Copy BDWatchdog source
           command:
-            argv: "{{ ['rsync', '--archive', '--delete', '--checksum', '--omit-dir-times', '--itemize-changes']
+            argv: "{{ ['rsync', '--archive', '--delete', '--delete-excluded', '--checksum', '--omit-dir-times', '--itemize-changes']
                       + (['--dry-run'] if ansible_check_mode else [])
-                      + (bdwatchdog_templated_files | map('regex_replace', '^', '--exclude=/') | list)
+                      + bdwatchdog_image_rsync_filters
                       + [externals_dir + '/' + bdwatchdog_repo + '/', bdwatchdog_image_source_path + '/'] }}"
-          vars:
-            bdwatchdog_templated_files: # templated below, excluded to avoid overwriting them on each run (and to keep them on delete)
-              - MetricsFeeder/scripts/run_atop_stream.sh
-              - MetricsFeeder/scripts/run_atop_stream_with_java_translation.sh
-              - services_config.yml
           check_mode: false # rsync runs with --dry-run in check mode
           register: bdwatchdog_sync
           changed_when: bdwatchdog_sync.stdout | length > 0
 
-        - name: Copy BDWatchdog atop scripts to BDWatchdog source dir
+        ## Generated files (see 'bdwatchdog_image_templated_files' and 'bdwatchdog_image_copied_files' in vars/container_images.yml)
+        - name: Template BDWatchdog generated files into BDWatchdog source dir
           template:
-            src: "{{ templates_dir }}/services/bdwatchdog/{{ file }}"
-            dest: "{{ bdwatchdog_image_source_path }}/MetricsFeeder/scripts/{{ file }}"
-          with_items:
-            - run_atop_stream.sh
-            - run_atop_stream_with_java_translation.sh
+            src: "{{ file.src }}"
+            dest: "{{ bdwatchdog_image_source_path }}/{{ file.dest }}"
+          loop: "{{ bdwatchdog_image_templated_files }}"
           loop_control:
             loop_var: file
+            label: "{{ file.dest }}"
 
-        # Default config baked into the image
-        - name: Copy BDWatchdog services config to BDWatchdog source dir
-          template:
-            src: "{{ templates_dir }}/services/bdwatchdog/container_services_config.yml"
-            dest: "{{ bdwatchdog_image_source_path }}/services_config.yml"
+        - name: Copy BDWatchdog generated files into BDWatchdog source dir
+          copy:
+            src: "{{ file.src }}"
+            dest: "{{ bdwatchdog_image_source_path }}/{{ file.dest }}"
+            mode: preserve
+          loop: "{{ bdwatchdog_image_copied_files }}"
+          loop_control:
+            loop_var: file
+            label: "{{ file.dest }}"
 
     ## Copy other files
     # Install script
