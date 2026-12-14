@@ -18,12 +18,17 @@
             <li>
                 <button class="accordion">{{ item.name }}</button>
                 Heartbeat: {{ item.heartbeat_human }}
-                <!-- Service status: alive and active / alive and not active / not alive -->
+                <!-- Service status: alive and active / alive and paused by tasks / alive and not active / not alive -->
+                <!-- Enabling a paused service also clears its pauses (e.g., stale pauses left by failed tasks) -->
                 <div class="service_status">
                     {% if item.alive %}
                         {% if item.active %}
                             <div class="alert success little">
                                 Service OK
+                            </div>
+                        {% elif item.paused %}
+                            <div class="alert warning little" title="Temporarily disabled by {{ item.pauses }} running task{{ item.pauses|pluralize }} (e.g., container deployments). It will be enabled again when they finish">
+                                Service paused ({{ item.pauses }} task{{ item.pauses|pluralize }})
                             </div>
                         {% else %}
                             <div class="alert disabled little">

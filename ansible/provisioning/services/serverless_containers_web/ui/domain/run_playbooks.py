@@ -38,9 +38,9 @@ def extend_lv(host_names, new_disks, extra_disk, measure_host_list, throttle_con
     sys.path.append(f"{PROVISION_DIR}/scripts")
     import state_database.limit_containers_bw as limit_containers_bw
 
-    # We disable services that may generate scaling requests and cap bandwidth of running containers to speed up the extension process
+    # We cap bandwidth of running containers to speed up the extension process
+    # Services that may generate scaling requests must be paused by the caller (see extend_lv() in ui.background.tasks)
     if throttle_containers_bw:
-        manage_scaling_services(enable=False)
         limit_containers_bw.main(str(host_names), config_path)
 
     run_playbook(playbook_name="install_playbook.yml", tags=["extend_lv"], limit=host_names, extravars={
@@ -51,9 +51,7 @@ def extend_lv(host_names, new_disks, extra_disk, measure_host_list, throttle_con
 
     run_playbook(playbook_name="launch_playbook.yml", tags=["extend_lv"], extravars={"host_list": ",".join(host_names)})
 
-    # Re-enable disabled services
     if throttle_containers_bw:
-        manage_scaling_services(enable=True)
         limit_containers_bw.main(str(host_names), config_path)
 
 ## Manage containers

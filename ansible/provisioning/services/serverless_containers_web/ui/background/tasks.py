@@ -5,8 +5,9 @@ import yaml
 import uuid
 import redis
 import urllib
+import threading
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from celery import shared_task, group
 from celery.result import AsyncResult
@@ -175,20 +176,69 @@ def convert_strings_to_numbers(data):
     else:
         return data
 
-def manage_scaling_services(enable, skip_ansible=True, wait=True):
+## Scaling services
+# Services that generate scaling requests: name in the State Database -> folder of its orchestrator scripts in ServerlessContainers
+SCALING_SERVICES_SCRIPTS = {"scaler": "Scaler", "guardian": "Guardian", "rebalancer": "Rebalancer", "energy_controller": "EnergyController"}
+
+# Scaling services can be disabled for two different reasons, tracked separately in Redis so that one doesn't undo the other:
+#   - Paused: temporarily disabled by a task (e.g., while deploying containers) through scaling_services_disabled(). As tasks may run in
+#     parallel, each task registers itself as a pause holder of every scaling service (a sorted set per service: holder ID -> timestamp)
+#     and a service is only re-enabled when its last pause holder finishes
+#   - Manually disabled: disabled by the user from the services view. These services are not re-enabled when their pauses finish
+scaling_pause_prefix = "scaling_services:pause_holders"
+scaling_manually_disabled_key = "scaling_services:manually_disabled"
+scaling_lock_key = "scaling_services_state_lock"
+SCALING_LOCK_TIMEOUT = 120  # Safety net to free the lock if its owner dies while holding it (seconds)
+SCALING_LOCK_BLOCKING_TIMEOUT = 30  # Maximum time a user request waits for the lock (seconds)
+
+def get_scaling_services():
+    return ["scaler", "guardian", "rebalancer"] + (["energy_controller"] if settings.PLATFORM_CONFIG["power_budgeting"] else [])
+
+def _scaling_pause_key(service):
+    return "{0}:{1}".format(scaling_pause_prefix, service)
+
+def _get_manually_disabled_services():
+    return {service.decode("utf-8") for service in redis_server.smembers(scaling_manually_disabled_key)}
+
+def _acquire_scaling_lock(blocking_timeout=None):
+    # The lock is not thread-local, as it may be released by a background thread (see resume_scaling_services())
+    lock = redis_server.lock(scaling_lock_key, timeout=SCALING_LOCK_TIMEOUT, blocking_timeout=blocking_timeout, thread_local=False)
+    if not lock.acquire():
+        raise Exception("Timed out waiting for other tasks to finish managing the scaling services, please try again later")
+    return lock
+
+def _release_scaling_lock(lock):
+    try:
+        lock.release()
+    except redis.exceptions.LockError as e:
+        print("Lock on the scaling services state was already released (it may have expired): {0}".format(str(e)))
+
+@contextmanager
+def _scaling_lock(blocking_timeout=None):
+    lock = _acquire_scaling_lock(blocking_timeout)
+    try:
+        yield
+    finally:
+        _release_scaling_lock(lock)
+
+def manage_scaling_services(enable, services=None, skip_ansible=True, wait=True):
     """
-    Enable/disable the scaling services. If 'wait' is False, the services are managed in the background and a function
-    is returned to wait for them later (it raises an exception if any of them failed), so other work can be done meanwhile
+    Enable/disable the given scaling services (all of them by default), regardless of being paused or manually disabled: use the functions
+    below to take that into account. If 'wait' is False, the services are managed in the background and a function is returned to wait for
+    them later (it raises an exception if any of them failed), so other work can be done meanwhile
+    The Ansible playbook can only manage all the services at once, so local scripts are always used if specific services are given
     """
-    if skip_ansible:
+    if services is None and not skip_ansible:
+        def wait_for_services(): run_playbooks.manage_scaling_services(enable=enable)
+    else:
         sc_path = settings.VARS_CONFIG['serverless_containers_path']
-        services = ["Scaler", "Guardian", "Rebalancer"] + (["EnergyController"] if settings.PLATFORM_CONFIG["power_budgeting"] else [])
+        services = get_scaling_services() if services is None else services
         script = "activate.sh" if enable else "deactivate.sh"
 
         # Manage services in parallel
         processes = []
         for service in services:
-            p = subprocess.Popen(["bash", f"{sc_path}/scripts/orchestrator/{service}/{script}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            p = subprocess.Popen(["bash", f"{sc_path}/scripts/orchestrator/{SCALING_SERVICES_SCRIPTS[service]}/{script}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             processes.append((service, p))
 
         # Wait for output to check there is no errors
@@ -201,11 +251,103 @@ def manage_scaling_services(enable, skip_ansible=True, wait=True):
                     if extracted_error.strip() == "":
                         extracted_error = "Please consult Celery log under services/celery for further details"
                     raise Exception("Error managing scaling service {0} (enable={1}): {2}".format(service, enable, extracted_error))
-    else:
-        def wait_for_services(): run_playbooks.manage_scaling_services(enable=enable)
 
     if not wait: return wait_for_services
     wait_for_services()
+
+def pause_scaling_services(holder_id):
+    """Register 'holder_id' as a pause holder of all the scaling services and disable them"""
+    with _scaling_lock():
+        for service in get_scaling_services():
+            redis_server.zadd(_scaling_pause_key(service), {holder_id: time.time()})
+        # Services are disabled even if they were already paused, in case they were enabled externally (e.g., running their scripts)
+        manage_scaling_services(enable=False)
+
+def resume_scaling_services(holder_id, wait=True):
+    """
+    Remove 'holder_id' from the pause holders of the scaling services, enabling those left without pause holders (unless manually disabled)
+    If 'wait' is False, services are enabled in the background and a function is returned to wait for them (see manage_scaling_services())
+    In both cases, the lock is held until services are enabled, so no other task can disable them meanwhile and be overridden afterwards
+    """
+    lock = _acquire_scaling_lock()
+    try:
+        manually_disabled = _get_manually_disabled_services()
+        services_to_enable = []
+        for service in get_scaling_services():
+            pause_key = _scaling_pause_key(service)
+            # If the holder was not found, its pause was already cleared by the user (and the service enabled)
+            if redis_server.zrem(pause_key, holder_id) and redis_server.zcard(pause_key) == 0 and service not in manually_disabled:
+                services_to_enable.append(service)
+        wait_for_services = manage_scaling_services(enable=True, services=services_to_enable, wait=False)
+    except BaseException:
+        _release_scaling_lock(lock)
+        raise
+
+    if wait:
+        try:
+            wait_for_services()
+        finally:
+            _release_scaling_lock(lock)
+        return
+
+    # Wait for the services in a background thread to release the lock as soon as possible, so other tasks are not blocked meanwhile
+    errors = []
+    def wait_and_release():
+        try:
+            wait_for_services()
+        except Exception as e:
+            errors.append(e)
+        finally:
+            _release_scaling_lock(lock)
+
+    thread = threading.Thread(target=wait_and_release, daemon=True)
+    thread.start()
+
+    def wait_for_background_services():
+        thread.join()
+        if errors: raise errors[0]
+
+    return wait_for_background_services
+
+def enable_unpaused_scaling_services():
+    """Enable the scaling services that are neither paused nor manually disabled (e.g., to ensure they are not left disabled after a failure)"""
+    with _scaling_lock():
+        manually_disabled = _get_manually_disabled_services()
+        services_to_enable = [service for service in get_scaling_services()
+                              if redis_server.zcard(_scaling_pause_key(service)) == 0 and service not in manually_disabled]
+        manage_scaling_services(enable=True, services=services_to_enable)
+
+def get_scaling_services_state():
+    """Get the number of pause holders of each scaling service and whether it was manually disabled"""
+    manually_disabled = _get_manually_disabled_services()
+    return {service: {"pauses": redis_server.zcard(_scaling_pause_key(service)), "manually_disabled": service in manually_disabled}
+            for service in get_scaling_services()}
+
+def _set_service_active(service, active):
+    url = settings.BASE_URL + "/service/" + service + "/ACTIVE"
+    error, _ = web_request(url, "put", "Error {0} service {1}".format("enabling" if active else "disabling", service), {"value": str(active).lower()})
+    if error: raise Exception(error)
+
+def switch_service(service, enable):
+    """
+    Enable/disable a service on the user's request. For scaling services:
+      - Disabling it marks it as manually disabled, so it is not re-enabled when its pauses finish
+      - Enabling a manually disabled service removes the mark: if it is still paused, it will be enabled when its pause holders finish
+      - Enabling a paused service clears its pause holders and enables it right away (e.g., to recover from stale pauses of failed tasks)
+    """
+    if service not in get_scaling_services():
+        _set_service_active(service, enable)
+        return
+
+    with _scaling_lock(blocking_timeout=SCALING_LOCK_BLOCKING_TIMEOUT):
+        pause_key = _scaling_pause_key(service)
+        if not enable:
+            redis_server.sadd(scaling_manually_disabled_key, service)
+        elif redis_server.srem(scaling_manually_disabled_key, service) and redis_server.zcard(pause_key) > 0:
+            return  # Still paused: it will be enabled by its last pause holder
+        else:
+            redis_server.delete(pause_key)
+        _set_service_active(service, enable)
 
 class PendingScalingServices:
     """Callable to wait for the scaling services being managed in the background (if any), see scaling_services_disabled()"""
@@ -222,19 +364,21 @@ class PendingScalingServices:
 @contextmanager
 def scaling_services_disabled(wait_on_enable=True):
     """
-    Disable the scaling services within the context, and enable them again on exit
+    Pause (disable) the scaling services within the context, and resume (enable) them again on exit, unless other tasks are still pausing
+    them or they were manually disabled by the user (see the 'Scaling services' section above)
     If 'wait_on_enable' is False, they are enabled in the background (unless an exception is raised within the context): the yielded object
     must be called afterwards to wait for them (e.g., after running other tasks in the meantime)
     """
-    manage_scaling_services(enable=False)
+    holder_id = str(uuid.uuid4())
     pending_services = PendingScalingServices()
     try:
+        pause_scaling_services(holder_id)
         yield pending_services
     except BaseException:
-        manage_scaling_services(enable=True)
+        resume_scaling_services(holder_id)
         raise
     else:
-        pending_services.set(manage_scaling_services(enable=True, wait=wait_on_enable))
+        pending_services.set(resume_scaling_services(holder_id, wait=wait_on_enable))
 
 
 ## Adds
@@ -263,7 +407,12 @@ def getHostsInfo(url):
 
 @shared_task
 def extend_lv_task(host_names, new_disks, extra_disk, measure_host_list, throttle_containers_bw=False):
-    run_playbooks.extend_lv(host_names, new_disks, extra_disk, measure_host_list, throttle_containers_bw=throttle_containers_bw)
+    extend_lv(host_names, new_disks, extra_disk, measure_host_list, throttle_containers_bw=throttle_containers_bw)
+
+def extend_lv(host_names, new_disks, extra_disk, measure_host_list, throttle_containers_bw=False):
+    # When throttling the bandwidth of running containers, services that may generate scaling requests are also paused to speed up the extension
+    with scaling_services_disabled() if throttle_containers_bw else nullcontext():
+        run_playbooks.extend_lv(host_names, new_disks, extra_disk, measure_host_list, throttle_containers_bw=throttle_containers_bw)
 
 @shared_task
 def add_disks_to_hosts_task(host_list, add_to_lv, new_disks, extra_disk, measure_host_list, structures_url, threshold, polling_frequency, timeout_events):
@@ -318,7 +467,7 @@ def add_disks_to_hosts_task(host_list, add_to_lv, new_disks, extra_disk, measure
 
         ## 3rd, hosts that were not able to reduce bandwidth under the threshold; will extend lv regardless, but capping the available bandiwdth of their containers
         if len(host_list) > 0:
-            run_playbooks.extend_lv(host_list, new_disks, extra_disk, str(measure_host_list).replace(' ',''), throttle_containers_bw=True)
+            extend_lv(host_list, new_disks, extra_disk, str(measure_host_list).replace(' ',''), throttle_containers_bw=True)
 
     else:
         ## Add disks just as new individual disks
@@ -671,9 +820,10 @@ def rollback_start_flow(url, app, app_containers, app_files):
         print("[ROLLBACK] Error changing application {0} state to stopped: {1}".format(app, str(e)))
 
     try:
-        manage_scaling_services(enable=True)
+        # Services still paused by other tasks or manually disabled by the user are kept disabled
+        enable_unpaused_scaling_services()
     except Exception as e:
-        print("[ROLLBACK] Error changing enabling Scaler: {0}".format(str(e)))
+        print("[ROLLBACK] Error enabling scaling services: {0}".format(str(e)))
 
 
 @shared_task(bind=True)

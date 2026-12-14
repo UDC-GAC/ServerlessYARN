@@ -5,8 +5,7 @@ import urllib
 from django.shortcuts import render, redirect
 from django.conf import settings
 
-from ui.background.tasks import get_pending_tasks_messages
-from serverlessyarn_utils.web_utils import web_request
+from ui.background.tasks import get_pending_tasks_messages, get_scaling_services_state, switch_service
 
 
 from ui.views.core.utils import redirect_with_errors, checkInvalidConfig
@@ -47,6 +46,13 @@ def services(request):
     ## get datetime in epoch to compare later with each service's heartbeat
     now = time.time()
 
+    ## Scaling services may be paused by tasks (e.g., while deploying containers) or manually disabled by the user
+    try:
+        scaling_services_state = get_scaling_services_state()
+    except Exception as e:
+        scaling_services_state = {}
+        requests_errors.append("Error getting the pause state of scaling services: {0}".format(str(e)))
+
     not_recognized_services = []
     for item in data_json:
 
@@ -76,6 +82,11 @@ def services(request):
         active = item['config'].pop('ACTIVE', False)
         item['active'] = active is True or str(active).lower() == "true"
 
+        # A disabled scaling service is shown as paused if it was disabled by some tasks, rather than by the user
+        scaling_state = scaling_services_state.get(item['name'], {})
+        item['pauses'] = scaling_state.get('pauses', 0)
+        item['paused'] = not item['active'] and item['pauses'] > 0 and not scaling_state.get('manually_disabled', False)
+
     config_errors = checkInvalidConfig()
 
     # Remove not recognized services
@@ -100,20 +111,10 @@ def service_switch(request,service_name):
 
     state = request.POST['service_switch']
 
-    ## send put to stateDatabase
-    url = settings.BASE_URL + "/service/" + service_name + "/ACTIVE"
-
-    if (state == "service_off"):
-        activate = "false"
-    else:
-        activate = "true"
-
-    put_field_data = {'value': activate}
-
-    error_message = ""
-    error, response = web_request(url, "put", error_message, put_field_data)
-    if error: print(response.content) ## should not happen
+    ## Enabling a paused scaling service also clears its pauses, see switch_service()
+    try:
+        switch_service(service_name, enable=(state != "service_off"))
+    except Exception as e:
+        return redirect_with_errors('services', [str(e)])
 
     return redirect('services')
-
-
