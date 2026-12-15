@@ -4,7 +4,6 @@
   shell: bash scripts/lxd/create_lxd_key.sh
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
     creates: "{{ lxd_key_path }}/{{ lxd_key_name }}.crt"
 
 ## Add certificate to trust store
@@ -15,18 +14,12 @@
 - name: Setup lxd (1)
   shell: "lxc config trust add {{ lxd_key_path }}/{{ lxd_key_name }}.crt"
   when: lxc_trust_output.stdout | int == 0
-  args:
-    executable: /bin/bash
 
 - name: Setup lxd (2)
   shell: lxc config set core.https_address [::]:8443
-  args:
-    executable: /bin/bash
 
 - name: Setup lxd (3)
   shell: lxc config set core.trust_password TRUE
-  args:
-    executable: /bin/bash
 
 - name: Init lxd
   shell: lxd init --auto
@@ -111,14 +104,12 @@
         } | sha256sum | cut -d ' ' -f 1
       args:
         chdir: "{{ lxc_image_build_dir }}"
-        executable: /bin/bash
+        executable: /bin/bash ## required for pipefail
       register: lxc_image_hash
       changed_when: false
 
     - name: Get current LXC image info
       shell: "lxc image show {{ lxc_image_alias }}"
-      args:
-        executable: /bin/bash
       register: lxc_image_info
       changed_when: false
       failed_when: false
@@ -136,14 +127,10 @@
       block:
         - name: Remove leftover builder container
           shell: "lxc delete --force {{ builder_container }}"
-          args:
-            executable: /bin/bash
           failed_when: false
 
         - name: Launch builder container
           shell: "lxc launch {{ lxc_base_image }} {{ builder_container }}"
-          args:
-            executable: /bin/bash
 
         ## cloud-init may be running apt in the background right after the first boot
         - name: Wait for builder container to be ready
@@ -152,48 +139,32 @@
               if command -v cloud-init > /dev/null; then cloud-init status --wait > /dev/null || true; fi
               for i in $(seq 60); do getent hosts archive.ubuntu.com > /dev/null && exit 0; sleep 2; done
               echo "No network connectivity in builder container" >&2; exit 1'
-          args:
-            executable: /bin/bash
 
         - name: Copy BDWatchdog to builder container
           shell: "lxc file push -r -p {{ bdwatchdog_build_path }} {{ builder_container }}{{ lxc_bdwatchdog_path | dirname }}/"
-          args:
-            executable: /bin/bash
 
         - name: Copy image definition script to builder container
           shell: "lxc file push {{ lxc_image_build_dir }}/lxc_container.sh {{ builder_container }}/tmp/lxc_container.sh"
-          args:
-            executable: /bin/bash
 
         - name: Run image definition script in builder container
           shell: "lxc exec {{ builder_container }} -- bash -c 'bash /tmp/lxc_container.sh && rm -f /tmp/lxc_container.sh'"
-          args:
-            executable: /bin/bash
 
         - name: Stop builder container
           shell: "lxc stop {{ builder_container }}"
-          args:
-            executable: /bin/bash
 
         - name: Remove previous LXC image
           when: lxc_image_exists | bool
           shell: "lxc image delete {{ lxc_image_alias }}"
-          args:
-            executable: /bin/bash
 
         - name: Publish LXC image
           shell: >-
             lxc publish {{ builder_container }} --alias {{ lxc_image_alias }}
             build_hash={{ lxc_image_hash.stdout }}
             description="ServerlessYARN base image ({{ lxc_base_image }})"
-          args:
-            executable: /bin/bash
 
       always:
         - name: Remove builder container
           shell: "lxc delete --force {{ builder_container }}"
-          args:
-            executable: /bin/bash
           failed_when: false
 
 
@@ -201,8 +172,6 @@
 - name: Check lxc containers status
   shell: lxc list -f csv 
   register: lxc_list_output
-  args:
-    executable: /bin/bash
 
 - name: Init lxc containers
   shell: "lxc init {{ lxc_image_alias }} {{ item }}"
@@ -214,8 +183,6 @@
   register: lxc_list_output
   loop: "{{ hostvars[inventory_hostname].containers }}"
   failed_when: false
-  args:
-    executable: /bin/bash
 
 - name: Start lxc containers
   shell: lxc start {{ item.item }}

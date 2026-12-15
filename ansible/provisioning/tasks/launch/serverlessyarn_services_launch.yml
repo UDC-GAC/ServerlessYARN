@@ -3,28 +3,24 @@
   when: "'web_interface' not in tmux_sessions"
   args:
     chdir: "{{ services_dir }}/serverless_containers_web"
-    executable: /bin/bash
 
 - name: Starting Services - Redis server
   shell: "bash start_tmux.sh {{ installation_path }}"
   when: "'redis_server' not in tmux_sessions"
   args:
     chdir: "{{ services_dir }}/redis_server"
-    executable: /bin/bash
 
 - name: Starting Services - Celery
   shell: "bash start_tmux.sh {{ dev_autoreload | default(false) | bool | lower }}"
   when: "'celery' not in tmux_sessions"
   args:
     chdir: "{{ services_dir }}/celery"
-    executable: /bin/bash
 
 - name: Starting other Services
   shell: "bash start_tmux.sh"
   when: "item not in tmux_sessions"
   args:
     chdir: "{{ services_dir }}/{{ item }}"
-    executable: /bin/bash
   with_items:
     - config_updater
 
@@ -34,4 +30,3 @@
   when: "'rebooter' not in tmux_sessions and enable_rebooter"
   args:
     chdir: "{{ services_dir }}/rebooter"
-    executable: /bin/bash

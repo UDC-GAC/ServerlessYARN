@@ -9,10 +9,9 @@
   collections:
     ## This gives priority to custom plugins, so calls to modules without their full names (FQCN)
     ## (e.g., 'copy' instead of 'ansible.builtin.copy') will be resolved first by custom plugins
+    ## module_defaults must go first: it applies 'global_module_defaults' and then hands tasks over to the next collections
+    - es_udc_gac.module_defaults
     - es_udc_gac.smart_sharedfs
-  module_defaults:
-    synchronize: "{{ global_module_defaults.synchronize }}" ## this gets resolved to ansible.posix.synchronize, not custom plugins
-    es_udc_gac.smart_sharedfs.synchronize: "{{ global_module_defaults.synchronize }}"
 
   vars_files:
     - paths.yml
@@ -58,10 +57,8 @@
   gather_subset: ## prevent gathering all facts
     - "mounts"
   collections:
+    - es_udc_gac.module_defaults
     - es_udc_gac.smart_sharedfs
-  module_defaults:
-    synchronize: "{{ global_module_defaults.synchronize }}"
-    es_udc_gac.smart_sharedfs.synchronize: "{{ global_module_defaults.synchronize }}"
 
   vars_files:
     - paths.yml
@@ -124,10 +121,8 @@
   gather_subset: ## prevent gathering all facts
     - "mounts"
   collections:
+    - es_udc_gac.module_defaults
     - es_udc_gac.smart_sharedfs
-  module_defaults:
-    synchronize: "{{ global_module_defaults.synchronize }}"
-    es_udc_gac.smart_sharedfs.synchronize: "{{ global_module_defaults.synchronize }}"
 
   vars_files:
     - paths.yml

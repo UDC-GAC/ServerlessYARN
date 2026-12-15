@@ -32,21 +32,15 @@
               block:
                 - name: Check if pvs exist
                   shell: "sudo pvs"
-                  args:
-                    executable: /bin/bash
                   register: pvs_output
 
                 - name: Create pvs
                   when: "item not in pvs_output.stdout"
                   shell: "sudo pvcreate {{ item }}"
-                  args:
-                    executable: /bin/bash
                   loop: "{{ host_disk_list }}"
 
                 - name: Check if volume group exists
                   shell: "sudo vgs {{ vg_name }}"
-                  args:
-                    executable: /bin/bash
                   failed_when: false
                   register: vgs_output
 
@@ -54,21 +48,15 @@
                 - name: Create a volume group
                   when: "vgs_output.rc != 0"
                   shell: "sudo vgcreate {{ vg_name }} {{ host_disk_list | join (' ') }}"
-                  args:
-                    executable: /bin/bash
 
                 - name: Check if logical volume exists
                   shell: "sudo lvs {{ vg_name }}/{{ lv_name }}"
-                  args:
-                    executable: /bin/bash
                   failed_when: false
                   register: lvs_output
 
                 - name: Create a logical volume
                   when: "lvs_output.rc != 0"
                   shell: "sudo lvcreate -y {{ lv_opts }} -n {{ lv_name }} {{ size_opts }} {{ vg_name }}"
-                  args:
-                    executable: /bin/bash
                   vars:
                     size_opts: -l 95%VG
                     lv_opts: "{{ '--type raid0 --stripes ' + (host_disk_list | length)|string if (host_disk_list | length) > 1 else '--type linear' }}"
@@ -109,42 +97,30 @@
           block:
             - name: Check if volume is mounted
               shell: "mount"
-              args:
-                executable: /bin/bash
               register: mount_output
 
             - name: Check if volume is formatted
               when: "lv_mounted_name not in mount_output.stdout"
               shell: "/usr/sbin/blkid {{ lv_device_path }}"
-              args:
-                executable: /bin/bash
               failed_when: false
               register: blkid_output
 
             - name: Check if formatted volume has wrong fs type or bad superblocks
               when: "lv_mounted_name not in mount_output.stdout and blkid_output.rc == 0"
               shell: "sudo e2fsck -n {{ lv_device_path }}"
-              args:
-                executable: /bin/bash
               failed_when: false
               register: e2fsck_output
 
             - name: Format the ext4 filesystem
               when: "lv_mounted_name not in mount_output.stdout and (lvs_output.rc != 0 or blkid_output.rc != 0 or e2fsck_output.rc != 0)"
               shell: "sudo mkfs.ext4 {{ lv_device_path }}"
-              args:
-                executable: /bin/bash
 
             - name: Mount the lv
               when: "lv_mounted_name not in mount_output.stdout"
               shell: "sudo mount {{ lv_device_path }} {{ lv_path }}"
-              args:
-                executable: /bin/bash
 
             - name: Change lv path permissions
               shell: "sudo chown {{ user_info.user_name }} {{ lv_path }}"
-              args:
-                executable: /bin/bash
       tags: create_lv
 
     - name: Unmount and remove LV
@@ -178,15 +154,11 @@
             # Workaround for older Ansible versions
             - name: Check if pvs exist
               shell: "sudo pvs"
-              args:
-                executable: /bin/bash
               register: pvs_output
 
             - name: Remove pvs
               when: "item in pvs_output.stdout"
               shell: "sudo pvremove {{ item }}"
-              args:
-                executable: /bin/bash
               loop: "{{ host_disk_list }}"
 
         - name: Delete LV (non-virtual cluster)
@@ -194,53 +166,37 @@
           block:
             - name: Check if volume is mounted
               shell: "mount"
-              args:
-                executable: /bin/bash
               register: mount_output
 
             - name: Unmount the lv
               when: "lv_mounted_name in mount_output.stdout"
               shell: "sudo umount {{ lv_device_path }}"
-              args:
-                executable: /bin/bash
 
             - name: Check if logical volume exists
               shell: "sudo lvs {{ vg_name }}/{{ lv_name }}"
-              args:
-                executable: /bin/bash
               failed_when: false
               register: lvs_output
 
             - name: Remove logical volume
               when: "lvs_output.rc == 0"
               shell: "sudo lvremove -y {{ vg_name }}"
-              args:
-                executable: /bin/bash
 
             - name: Check if volume group exists
               shell: "sudo vgs {{ vg_name }}"
-              args:
-                executable: /bin/bash
               failed_when: false
               register: vgs_output
 
             - name: Remove volume group
               when: "vgs_output.rc == 0"
               shell: "sudo vgremove -y {{ vg_name }}"
-              args:
-                executable: /bin/bash
 
             - name: Check if pvs exist
               shell: "sudo pvs"
-              args:
-                executable: /bin/bash
               register: pvs_output
 
             - name: Remove pvs
               when: "item in pvs_output.stdout"
               shell: "sudo pvremove {{ item }}"
-              args:
-                executable: /bin/bash
               loop: "{{ host_disk_list }}"
       tags: never, remove_lv
 
@@ -250,8 +206,6 @@
           block:
             - name: Check if logical volume exists
               shell: "sudo lvs {{ vg_name }}/{{ lv_name }}"
-              args:
-                executable: /bin/bash
 
             - name: Copy script
               copy:
@@ -260,8 +214,6 @@
 
             - name: Execute script to do all required steps
               shell: "bash {{ installation_path }}/add_disks_to_lv.sh {{ vg_name }} {{ lv_name }} {{ new_disks_list | replace(',',' ') }} {{ extra_disk }}"
-              args:
-                executable: /bin/bash
 
       tags: never, extend_lv
 

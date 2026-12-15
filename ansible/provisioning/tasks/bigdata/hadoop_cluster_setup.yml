@@ -87,8 +87,6 @@
           true' && \
         {% endfor -%}
         true
-      args:
-        executable: /bin/bash
       vars:
         worker_list: "{{ containers_info | map(attribute='container_name') | reject('equalto', master_container) | list }}"
 
@@ -129,8 +127,6 @@
             {% if start_hdfs %}wait $hdfs_pid || rc=1 ; {% endif %}
             {% if start_yarn %}wait $yarn_pid || rc=1 ; {% endif %}
             exit $rc'"
-          args:
-            executable: /bin/bash
           async: 10800
           poll: 0
           register: start_master_services
@@ -151,7 +147,7 @@
             {% endfor %}
             rc=0 ; for pid in ${pids[@]} ; do wait $pid || rc=1 ; done ; exit $rc"
           args:
-            executable: /bin/bash
+            executable: /bin/bash ## required for arrays
           async: 10800
           poll: 0
           register: start_worker_services
@@ -181,8 +177,6 @@
           shell: "sudo {{ singularity_command_alias }} exec instance://{{ master_container }} \
             curl -s 'http://localhost:{{ namenode_port | default(9870) }}/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState' \
             | grep -o 'NumLiveDataNodes[^,]*' | tr -dc '0-9'"
-          args:
-            executable: /bin/bash
           vars:
             expected_datanodes: "{{ containers_info | rejectattr('container_name', 'equalto', master_container) | list | length }}"
           register: live_datanodes

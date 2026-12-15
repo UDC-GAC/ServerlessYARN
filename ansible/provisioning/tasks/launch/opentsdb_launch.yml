@@ -4,7 +4,6 @@
   when: "virtual_mode and 'EVE_TIMES' not in tmux_sessions"
   args:
     chdir: "{{ bdwatchdog_path }}/deployment/timestamps"
-    executable: /bin/bash
   tags: restart_services
 
 - name: Starting Services - OPENTSDB
@@ -12,7 +11,6 @@
   when: "'OPENTSDB' not in tmux_sessions"
   args:
     chdir: "{{ bdwatchdog_path }}/deployment/metrics"
-    executable: /bin/bash
   tags: restart_services
 
 # apache service is already set to start on boot on installation
@@ -26,7 +24,6 @@
   shell: "bash {{ item }}"
   args:
     chdir: "{{ bdwatchdog_path }}/deployment/metrics/opentsdb/"
-    executable: /bin/bash
   with_items:
     - "{{ bdwatchdog_path }}/MetricsFeeder/scripts/opentsdb/create-monitoring-opentsdb-metrics.sh"
     - "{{ serverless_containers_path }}/scripts/databases/create-rescaler-opentsdb-metrics.sh"

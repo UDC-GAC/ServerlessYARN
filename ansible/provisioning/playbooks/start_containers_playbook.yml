@@ -7,10 +7,8 @@
   gather_subset: ## prevent gathering all facts
     - "mounts"
   collections:
+    - es_udc_gac.module_defaults
     - es_udc_gac.smart_sharedfs
-  module_defaults:
-    synchronize: "{{ global_module_defaults.synchronize }}"
-    es_udc_gac.smart_sharedfs.synchronize: "{{ global_module_defaults.synchronize }}"
 
   vars_files:
     - paths.yml
@@ -129,10 +127,8 @@
   gather_subset: ## prevent gathering all facts
     - "mounts"
   collections:
+    - es_udc_gac.module_defaults
     - es_udc_gac.smart_sharedfs
-  module_defaults:
-    synchronize: "{{ global_module_defaults.synchronize }}"
-    es_udc_gac.smart_sharedfs.synchronize: "{{ global_module_defaults.synchronize }}"
 
   vars_files:
     - paths.yml

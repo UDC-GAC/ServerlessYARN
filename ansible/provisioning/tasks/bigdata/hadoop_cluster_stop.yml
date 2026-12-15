@@ -15,7 +15,5 @@
         ; bin/yarn --daemon stop resourcemanager \
         ; bin/hdfs --daemon stop namenode \
         '"
-      args:
-        executable: /bin/bash
       failed_when: false
   tags: never, stop_hadoop_cluster

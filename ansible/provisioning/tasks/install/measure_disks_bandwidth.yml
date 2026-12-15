@@ -29,7 +29,6 @@
           shell: ./configure --prefix=$HOME/.local/
           args:
             chdir: "{{ installation_path }}/fio"
-            executable: /bin/bash
 
         - name: Build Fio
           make:

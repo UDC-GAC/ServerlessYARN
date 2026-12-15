@@ -30,5 +30,4 @@
     when: "'node_scaler' not in tmux_sessions"
     args:
       chdir: "{{ serverless_containers_path }}"
-      executable: /bin/bash
   tags: restart_services

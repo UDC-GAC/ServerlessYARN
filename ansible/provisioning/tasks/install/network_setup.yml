@@ -20,8 +20,6 @@
   vars:
     ## One entry per machine: inventory hosts on the same machine (e.g., the server when 'server_as_host' is enabled) collapse into one
     machine_ips: "{{ dict(ansible_play_hosts | map('extract', hostvars, 'machine_name') | zip(ansible_play_hosts | map('extract', hostvars, ['iface_ip', 'stdout']))) }}"
-  args:
-    executable: /bin/bash
   register: subnet_dict 
   # output example: {host0 : {iface_ip: 192.168.56.100, subnet: 10.23.0.0/18, rangeStart: 10.23.0.1, rangeEnd: 10.23.63.254}, host1: ...}
 
@@ -65,8 +63,6 @@
 - name: Setup routes
   when: virtual_mode and (mode == 'bridge' or mode == 'ptp') and item.key != machine_name
   shell: "ip route replace {{ item.value.subnet }} via {{ item.value.iface_ip }} dev {{ iface }}"
-  args:
-     executable: /bin/bash
   with_dict: "{{ subnet_dict.stdout }}"
   loop_control:
     label: "Route {{ item.value.subnet }} via {{ item.value.iface_ip }} dev {{ iface }}"

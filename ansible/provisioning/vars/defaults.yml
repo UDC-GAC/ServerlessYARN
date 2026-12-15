@@ -4,8 +4,14 @@
 ### In such cases, this can be avoided by resetting this variable at the task level, for example: ansible_ssh_extra_args: ""
 ansible_ssh_extra_args: "-o ControlPath=~/.ansible/cp/socket-{{ hostvars[inventory_hostname].ansible_host if 'ansible_host' in hostvars[inventory_hostname] else inventory_hostname }}"
 
+## Default args for modules, applied by the es_udc_gac.module_defaults collection (see its README)
+## Unlike the 'module_defaults' keyword, these are applied in every play that loads this file and lists that collection
+## Args set in a task take precedence; modules called by their FQCN (e.g., 'ansible.builtin.shell') do not get these defaults
+## To add a module, it also needs an action plugin named after it in that collection (e.g., plugins/action/shell.py)
 global_module_defaults:
   synchronize:
     ## By default, synchronize does not use the SSH configuration defined in ansible.cfg; these parameters allow it
     ssh_connection_multiplexing: yes
     use_ssh_args: yes
+  shell:
+    executable: /bin/bash

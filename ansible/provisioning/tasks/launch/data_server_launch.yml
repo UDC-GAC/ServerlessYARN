@@ -16,4 +16,3 @@
   shell: bash start_tmux.sh
   args:
     chdir: "{{ data_server_path }}"
-    executable: /bin/bash

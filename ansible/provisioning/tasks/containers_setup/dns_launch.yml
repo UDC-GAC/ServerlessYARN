@@ -25,7 +25,6 @@
       shell: "{{ singularity_command_alias }} build {{ image_file }} {{ definition_file }}"
       args:
         chdir: "{{ installed_app_directory }}"
-        executable: /bin/bash
         creates: "{{ image_file }}"
 
 - name: Run DNS
@@ -34,8 +33,6 @@
     - name: Check containers status
       shell: "sudo {{ singularity_command_alias }} instance list -j"
       register: apptainer_list_output
-      args:
-        executable: /bin/bash
 
     - name: Start DNS apptainer container
       shell: "sudo {{ singularity_command_alias }} instance start -C \
@@ -44,8 +41,6 @@
         --bind {{ dns_path }}:{{ bind_dir_on_container }} \
          {{ image_path }} {{ dns_container_name }}"
       when: "dns_container_name not in apptainer_list_output.stdout"
-      args:
-        executable: /bin/bash 
       vars:
         image_path: "{{ images_build_dir }}/dns/dns.sif"
         network: "{{ server_cni_network }}{{ ',ptp' if mode == 'ipvlan' else '' }}"
@@ -64,8 +59,6 @@
   block:
     - name: Stop DNS container
       shell: "sudo {{ singularity_command_alias }} instance stop {{ dns_container_name }}"
-      args:
-        executable: /bin/bash
       failed_when: false
 
     - name: Clean DNS directory

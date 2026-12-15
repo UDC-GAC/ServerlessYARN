@@ -34,21 +34,17 @@
       shell: "{{ singularity_command_alias }} build image/{{ image_file }} image/{{ definition_file }}"
       args:
         chdir: "{{ power_meter_path }}"
-        executable: /bin/bash
         creates: "image/{{ image_file }}"
 
     - name: Check containers status
       shell: "{{ singularity_command_alias }} instance list -j"
       register: apptainer_list_output
-      args:
-        executable: /bin/bash
 
     - name: Start power meter apptainer container
       shell: "{{ singularity_command_alias }} instance start -C image/{{ image_file }} {{ container_name }}"
       when: "container_name not in apptainer_list_output.stdout"
       args:
         chdir: "{{ power_meter_path }}"
-        executable: /bin/bash
 
   when: "container_engine == 'apptainer'"
   vars:

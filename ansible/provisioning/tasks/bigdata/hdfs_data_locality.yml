@@ -12,11 +12,7 @@
     - name: Get HDFS block locations
       shell: "sudo {{ singularity_command_alias }} exec instance://{{ namenode_container_name }} su - {{ user_info.user_name }} -c \
         'HADOOP_CLIENT_OPTS=\"{{ hadoop_short_cmd_jvm_opts }}\" $HADOOP_HOME/bin/hdfs fsck {{ target_path }} -files -blocks -locations 2> /dev/null' | grep -E 'blk_[0-9]+.*len=' || true"
-      args:
-        executable: /bin/bash
 
     # output example: "10.22.0.3       datanode-host0"
     - name: Resolve HDFS datanode addresses
       shell: "sudo {{ singularity_command_alias }} exec instance://{{ namenode_container_name }} getent hosts {{ datanode_names | join(' ') }} || true"
-      args:
-        executable: /bin/bash

@@ -4,15 +4,12 @@
   shell: "curl -u {{ ('admin:' ~ couchdb_admin_pass) | quote }} -X GET http://127.0.0.1:{{ couchdb_port }}/_all_dbs"
   register: couchdb_tables
   no_log: "{{ ansible_verbosity > 0 }}" ## avoid leaking the CouchDB admin password
-  args:
-    executable: /bin/bash
 
 - name: Initializing State Database - services
   when: "'services' not in couchdb_tables.stdout"
   shell: python3 conf/StateDatabase/services.py
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
 
 - name: Initializing State Database - create other tables
   when: "'events' not in couchdb_tables.stdout 
@@ -24,14 +21,12 @@
   shell: python3 conf/StateDatabase/other_tables.py
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
 
 - name: Initializing State Database - rules
   when: "'rules' not in couchdb_tables.stdout"
   shell: python3 conf/StateDatabase/rules.py
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
 
 # Starting Services
 - name: Starting Services
@@ -39,7 +34,6 @@
   shell: "bash scripts/services/{{ item }}/start_tmux.sh"
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
   with_items:
     - orchestrator
     - database_snapshoter
@@ -56,7 +50,6 @@
   shell: "bash scripts/services/{{ item }}/start_tmux.sh"
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
   with_items:
     - energy_controller
   tags: restart_services
@@ -67,7 +60,6 @@
   shell: "bash scripts/services/watt_wizard/start_tmux.sh"
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
   tags: restart_services
 
 # Start WattTrainer when online_learning is "yes"
@@ -78,13 +70,11 @@
       shell: "bash scripts/services/watt_trainer/start_tmux.sh"
       args:
         chdir: "{{ serverless_containers_path }}"
-        executable: /bin/bash
 
     - name: Deactivate WattTrainer
       shell: "bash scripts/orchestrator/WattTrainer/deactivate.sh"
       args:
         chdir: "{{ serverless_containers_path }}"
-        executable: /bin/bash
   tags: restart_services
   when: "power_budgeting and power_modelling and online_learning"
 
@@ -101,8 +91,6 @@
 ## Hosts
 - name: Initializing State Database - hosts
   shell: "python3 {{ scripts_dir }}/state_database/add_hosts.py {{ item }} '{{ resources | to_json | safe }}' {{ disks }} {{ main_config }}"
-  args:
-    executable: /bin/bash
   vars:
     disks: "{{ (hostvars[item].disks | replace(' ','') | quote) if (disk_capabilities and disk_scaling) else 'None' }}"
     resources: "{{ {'cpu': hostvars[item].cpu, 'mem': hostvars[item].mem} | combine(({'energy': hostvars[item].energy} if power_budgeting else {})) }}"
@@ -112,8 +100,6 @@
 - name: Initializing State Database - add individual disks to hosts
   when: disk_capabilities and disk_scaling
   shell: "python3 {{ scripts_dir }}/state_database/add_disks_to_hosts.py {{ new_disks_dict }} {{ main_config }}"
-  args:
-    executable: /bin/bash
   vars:
     new_disks_dict: "{{ new_disks_dict_str | replace(' ','') | quote }}"
   tags: never, add_disks
@@ -121,8 +107,6 @@
 - name: Initializing State Database - add disks to existing LV
   when: disk_capabilities and disk_scaling
   shell: "python3 {{ scripts_dir }}/state_database/update_host_disks_bw_db.py {{ item }} lvm {{ hostvars[item].disks.lvm.read_bw }} {{ hostvars[item].disks.lvm.write_bw }} MB/s {{ main_config }}"
-  args:
-    executable: /bin/bash
   with_items: "{{ nodes }}"
   tags: never, extend_lv
 
@@ -136,14 +120,12 @@
   shell: "bash scripts/orchestrator/Guardian/set_energy_model.sh {{ guardian_default_model }}"
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
 
 ## Activate Services
 - name: Activating Services
   shell: "bash scripts/orchestrator/{{ item }}/activate.sh"
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
   with_items:
     - DatabaseSnapshoter
     - StructuresSnapshoter
@@ -158,7 +140,6 @@
   shell: "bash scripts/orchestrator/{{ item }}/activate.sh"
   args:
     chdir: "{{ serverless_containers_path }}"
-    executable: /bin/bash
   with_items:
     - EnergyController
   tags: restart_services

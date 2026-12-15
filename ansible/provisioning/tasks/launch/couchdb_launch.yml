@@ -51,14 +51,11 @@
           shell: "{{ singularity_command_alias }} build {{ image_file }} {{ definition_file }}"
           args:
             chdir: "{{ couchdb_path }}"
-            executable: /bin/bash
             creates: "{{ image_file }}"
             
         - name: Check containers status
           shell: "{{ singularity_command_alias }} instance list -j"
           register: apptainer_list_output
-          args:
-            executable: /bin/bash
 
         # Advantage: --writable-tmpfs use an in-memory temporary filesystem (faster reads and writes)
         # Problem: These filesystem has a limited size (64 MiB by default) so it is not recommended for long executions
@@ -76,7 +73,6 @@
           when: "container_name not in apptainer_list_output.stdout"
           args:
             chdir: "{{ couchdb_path }}"
-            executable: /bin/bash 
 
         - name: Wait for CouchDB to listen on its port
           wait_for:

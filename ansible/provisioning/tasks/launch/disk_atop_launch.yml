@@ -20,4 +20,3 @@
   shell: bash start_tmux.sh
   args:
     chdir: "{{ installation_path }}/disk_atop"
-    executable: /bin/bash

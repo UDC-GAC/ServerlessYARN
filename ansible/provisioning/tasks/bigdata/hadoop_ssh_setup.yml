@@ -9,8 +9,6 @@
     'ssh-keyscan -t rsa `hostname` >> ~/.ssh/known_hosts \
     && ssh-keyscan -t rsa -f $HADOOP_CONF_DIR/workers >> ~/.ssh/known_hosts \
     && cp ~/.ssh/id_rsa.pub {{ bind_dir_on_container }}/{{ master_container }}.pub'"
-  args:
-    executable: /bin/bash
 
 - name: Create temporary app directory on hosts for ssh public key
   file:
@@ -37,5 +35,3 @@
     && rm {{ bind_dir_on_container }}/{{ master_container }}.pub' &&
     {% endif  %}
     {% endfor %}true"
-  args:
-    executable: /bin/bash

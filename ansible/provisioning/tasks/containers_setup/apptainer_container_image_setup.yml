@@ -183,7 +183,6 @@
           shell: "{{ singularity_command_alias }} build {{ image_path }} {{ installed_app_directory }}/{{ definition_file }}"
           args:
             chdir: "{{ image_build_dir }}"
-            executable: /bin/bash
 
     - name: Record image build info ({{ item }})
       when: image_check.needs_rebuild or image_check.adopt

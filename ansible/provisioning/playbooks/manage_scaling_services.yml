@@ -4,10 +4,13 @@
   become: no
   any_errors_fatal: yes
   gather_facts: no
+  collections:
+    - es_udc_gac.module_defaults
 
   vars_files:
     - paths.yml
     - "{{ main_vars }}"
+    - "{{ defaults }}"
     - "{{ main_config }}"
 
   environment:
@@ -26,7 +29,6 @@
         {% endfor %}true
       args:
         chdir: "{{ serverless_containers_path }}"
-        executable: /bin/bash
       vars:
         tags_active: "{{ ansible_run_tags | list }}"
         disable_scaler: "{{ tags_active | intersect(['disable_scaler', 'disable_scaling_services']) | length > 0 }}"
@@ -46,7 +48,6 @@
         {% endfor %}true
       args:
         chdir: "{{ serverless_containers_path }}"
-        executable: /bin/bash
       vars:
         tags_active: "{{ ansible_run_tags | list }}"
         enable_scaler: "{{ tags_active | intersect(['enable_scaler', 'enable_scaling_services']) | length > 0 }}"

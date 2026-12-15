@@ -6,6 +6,7 @@
   gather_subset: ## prevent gathering all facts
     - "mounts"
   collections:
+    - es_udc_gac.module_defaults
     - es_udc_gac.smart_sharedfs
   ignore_unreachable: yes  # we ignore unreachable hosts because in SLURM environments (or similar) hosts might have been shut down before stopping services
   tags: never
@@ -13,6 +14,7 @@
   vars_files:
     - paths.yml
     - "{{ main_vars }}"
+    - "{{ defaults }}"
     - "{{ main_config }}"
 
   environment:
@@ -29,14 +31,11 @@
     when: "tmux_sessions is not none and 'node_scaler' in tmux_sessions"
     args:
       chdir: "{{ serverless_containers_path }}"
-      executable: /bin/bash
     tags: stop_node_scaler, stop_services
 
   - name: Stop other services
     when: "item in tmux_sessions"
     shell: "tmux kill-session -t {{ item }}"
-    args:
-      executable: /bin/bash
     loop:
       # ServerlessYARN
       - disk_atop
@@ -50,12 +49,14 @@
   gather_subset: ## prevent gathering all facts
     - "mounts"
   collections:
+    - es_udc_gac.module_defaults
     - es_udc_gac.smart_sharedfs
   tags: never
 
   vars_files:
     - paths.yml
     - "{{ main_vars }}"
+    - "{{ defaults }}"
     - "{{ main_config }}"
     - "{{ default_secrets }}"
     - ["{{ user_secrets }}", /dev/null]
@@ -69,7 +70,6 @@
     when: "'OPENTSDB' in tmux_sessions"
     args:
       chdir: "{{ bdwatchdog_path }}/deployment/metrics"
-      executable: /bin/bash
     tags: stop_opentsdb
 
   - name: Stop Redis DB
@@ -77,14 +77,11 @@
     shell: ./redis-cli shutdown
     args:
       chdir: "{{ installation_path }}/redis/src"
-      executable: /bin/bash
     tags: stop_services
 
   - name: Stop other services
     when: "item in tmux_sessions"
     shell: "tmux kill-session -t {{ item }}"
-    args:
-      executable: /bin/bash
     loop:
       # ServerlessYARN
       - rebooter
@@ -109,15 +106,11 @@
   - name: Stop CouchDB container
     when: not virtual_mode
     shell: "{{ singularity_command_alias }} instance stop couchdb_cont"
-    args:
-      executable: /bin/bash
     tags: stop_couchdb
     failed_when: false
 
   - name: Clean CouchDB
     shell: "curl -u {{ ('admin:' ~ couchdb_admin_pass) | quote }} -X DELETE http://127.0.0.1:{{ couchdb_port }}/{{ item }}"
-    args:
-      executable: /bin/bash
     loop: ["events","limits","requests","rules","services","structures","users"]
     no_log: "{{ ansible_verbosity > 0 }}" ## avoid leaking the CouchDB admin password
     tags: clean_couchdb
@@ -130,6 +123,7 @@
   gather_subset: ## prevent gathering all facts
     - "mounts"
   collections:
+    - es_udc_gac.module_defaults
     - es_udc_gac.smart_sharedfs
   ignore_unreachable: yes  # we ignore unreachable hosts because in SLURM environments (or similar) hosts might have been shut down before stopping services
   tags: never
@@ -137,6 +131,7 @@
   vars_files:
     - paths.yml
     - "{{ main_vars }}"
+    - "{{ defaults }}"
     - "{{ main_config }}"
 
   tasks:
@@ -187,7 +182,5 @@
   - name: Stop power sensor
     when: not virtual_mode and power_budgeting
     shell: "sudo {{ singularity_command_alias }} instance stop {{ inventory_hostname }}-sensor"
-    args:
-      executable: /bin/bash
     tags: stop_power_sensor
     failed_when: false

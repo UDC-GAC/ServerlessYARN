@@ -34,14 +34,11 @@
   block:
     - name: Install jq (non-root)
       shell: curl -sS https://webi.sh/jq | sh
-      args:
-        executable: /bin/bash
 
     - name: Remove residual directory created by jq installation
       shell: rmdir -p Downloads/webi/jq/*
       args:
         chdir: "$HOME"
-        executable: /bin/bash
       failed_when: false
 
 - name: Set permanent modules for cluster nodes

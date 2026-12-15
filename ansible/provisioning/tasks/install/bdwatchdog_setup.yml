@@ -25,7 +25,6 @@
   when: "virtual_mode"
   args:
     chdir: "{{ bdwatchdog_path }}/deployment/"
-    executable: /bin/bash
     creates: metrics/opentsdb/build/tsdb
 
 # Workaround: the installation of BDWatchdog may create some ssh files with root as owner
@@ -41,7 +40,6 @@
   when: "not virtual_mode"
   args:
     chdir: "{{ bdwatchdog_path }}/deployment/"
-    executable: /bin/bash
     creates: metrics/opentsdb/build/tsdb
 
 ## Stop tmux sessions created by root
@@ -56,7 +54,6 @@
   when: "'OPENTSDB' in tmux_sessions"
   args:
     chdir: "{{ bdwatchdog_path }}/deployment/metrics"
-    executable: /bin/bash
 
 - name: Change BDWatchdog dir owner
   file:

@@ -6,10 +6,8 @@
   gather_subset: ## prevent gathering all facts
     - "mounts"
   collections:
+    - es_udc_gac.module_defaults
     - es_udc_gac.smart_sharedfs
-  module_defaults:
-    synchronize: "{{ global_module_defaults.synchronize }}"
-    es_udc_gac.smart_sharedfs.synchronize: "{{ global_module_defaults.synchronize }}"
 
   vars_files:
     - paths.yml
@@ -61,8 +59,6 @@
             {% endif %}
           {% endif  %}
           {% endfor %}true"
-        args:
-          executable: /bin/bash
         register: ip_addresses
 
       - name: Update hostname resolution in DNS
@@ -88,7 +84,6 @@
           - name: Setup firewall on containers
             shell: "sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} nft -f -"
             args:
-              executable: /bin/bash
               stdin: "{{ lookup('template', templates_dir + '/containers/network/app_firewall.nft') }}"
             loop: "{{ containers_info | selectattr('host', 'equalto', inventory_hostname) | list }}"
             loop_control:
@@ -170,14 +165,10 @@
             && cp -pr {{ app_files_tmpdir }}/. {{ container_bind_dir }}/ && \
           {% endfor -%}
           true
-        args:
-          executable: /bin/bash
 
       ## One async job per container, so its completion can be checked independently (see 'wait_app')
       - name: Execute start script on containers
         shell: "sudo {{ singularity_command_alias }} exec instance://{{ item.container_name }} su - {{ user_info.user_name }} -c 'source {{ singularity_env_file }} && nohup bash {{ bind_dir_on_container }}/{{ script_to_run }} </dev/null'"
-        args:
-          executable: /bin/bash
         vars:
           script_to_run: "{{ 'start_wrapper.sh' if enable_app_callback else start_script|basename }}"
         loop: "{{ app_containers_on_host }}"
@@ -254,15 +245,11 @@
         when: "app_type is defined and app_type in bigdata_app_types and container != master_container | default('')"
         shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c \
           '$HADOOP_HOME/bin/yarn --daemon stop nodemanager ; $HADOOP_HOME/bin/hdfs --daemon stop datanode'"
-        args:
-          executable: /bin/bash
         failed_when: false
 
       - name: Copy app files already on container if there was an installation
         when: "install_script != ''"
         shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c 'cp -pr /opt/{{ app_dir | basename }}/* {{ bind_dir_on_container }}'"
-        args:
-          executable: /bin/bash
         failed_when: false
 
       - name: Create output directory in container
@@ -298,8 +285,6 @@
 
         - name: Execute stop script on container
           shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c 'source {{ singularity_env_file }} && nohup bash {{ bind_dir_on_container }}/{{ stop_script | basename }} </dev/null'"
-          args:
-            executable: /bin/bash
           async: 3600
           poll: 0
           register: stop_job
@@ -350,8 +335,6 @@
       - name: Stop java snitcher
         shell: "sudo {{ singularity_command_alias }} exec instance://{{ container }} su - {{ user_info.user_name }} -c \
           'tmux kill-session -t JAVA_SNITCH'"
-        args:
-          executable: /bin/bash
         failed_when: false
 
       # Manage output data
@@ -418,8 +401,6 @@
     block:
       - name: Get running containers
         shell: "sudo {{ singularity_command_alias }} instance list -j"
-        args:
-          executable: /bin/bash
         register: apptainer_list_output
         changed_when: false
 
@@ -429,8 +410,6 @@
         shell: "{% for ip in removed_ips %}
           sudo {{ singularity_command_alias }} exec instance://{{ item }} nft delete element inet app_firewall app_peers '{ {{ ip }} }' 2>/dev/null ;
           {% endfor %}true"
-        args:
-          executable: /bin/bash
         loop: "{{ remaining_containers | intersect(running_containers) }}"
 
     vars:

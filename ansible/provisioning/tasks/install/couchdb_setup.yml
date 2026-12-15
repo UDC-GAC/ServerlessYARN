@@ -3,8 +3,6 @@
     - name: Check containers status
       shell: "{{ singularity_command_alias }} instance list -j"
       register: apptainer_list_output
-      args:
-        executable: /bin/bash
 
     - name: Clean and create data directory for CouchDB container
       when: "'couchdb_cont' not in apptainer_list_output.stdout"
@@ -44,11 +42,6 @@
         url: https://couchdb.apache.org/repo/keys.asc
         keyring: /usr/share/keyrings/couchdb-archive-keyring.gpg
         state: present
-
-    - name: Source os-release
-      shell: source /etc/os-release
-      args:
-        executable: /bin/bash
 
     - name: Update sources.list
       shell: echo "deb [signed-by=/usr/share/keyrings/couchdb-archive-keyring.gpg] https://apache.jfrog.io/artifactory/couchdb-deb/ jammy main" | tee /etc/apt/sources.list.d/couchdb.list >/dev/null

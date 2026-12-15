@@ -23,7 +23,6 @@
   shell: bash setup.sh
   args:
     chdir: "{{ data_server_path }}"
-    executable: /bin/bash
   async: 3600
   poll: 0
   register: data_server_setup

@@ -50,7 +50,6 @@
       shell: ./mconfig
       args:
         chdir: "{{ apptainer_repo_path }}"
-        executable: /bin/bash
 
     - name: Build Apptainer
       make:
@@ -86,5 +85,3 @@
 - name: Create .apptainer directory with non-root permissions
   become: no
   shell: "{{ singularity_command_alias }} instance list -j"
-  args:
-    executable: /bin/bash

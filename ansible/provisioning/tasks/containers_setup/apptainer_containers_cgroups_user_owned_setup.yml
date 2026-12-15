@@ -28,19 +28,15 @@
       shell: "{{ singularity_command_alias }} instance start -C --apply-cgroups {{ cgroups_file }} {{ image_file }} dummy_cont"
       args:
         chdir: "{{ installation_path }}"
-        executable: /bin/bash
 
     - name: Stop dummy container
       shell: "{{ singularity_command_alias }} instance stop dummy_cont"
-      args:
-        executable: /bin/bash
 
     - name: Add controllers to cgroups
       become: yes
       shell: "echo '+{{ item[0] }}' >> {{ item[1] }}/cgroup.subtree_control"
       args:
         chdir: "/sys/fs/cgroup/"
-        executable: /bin/bash
       with_nested:
         - [ 'cpu', 'cpuset', 'memory', 'io' ]
         - [ 'user.slice', 
@@ -53,8 +49,6 @@
   block:
     - name: Check containers status
       shell: "{{ singularity_command_alias }} instance list -j"
-      args:
-        executable: /bin/bash
       register: apptainer_list_output
 
     - name: Create directories to bind to containers and start apptainer containers
@@ -80,7 +74,6 @@
         {% endfor %}true"
       args:
         chdir: "{{ installation_path }}"
-        executable: /bin/bash
       vars:
         network: "{{ cni_network }}{{ ',ptp' if mode == 'ipvlan' else '' }}"
         exposed_ptp_network: "{{ 'ptp,' if mode == 'ipvlan' else '' }}{{ cni_network }}"
@@ -99,4 +92,3 @@
         {% endfor %}true"
       args:
         chdir: "{{ installation_path }}"
-        executable: /bin/bash
