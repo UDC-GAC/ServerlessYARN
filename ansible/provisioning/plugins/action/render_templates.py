@@ -31,9 +31,9 @@
 #       dirs:
 #         - { src: "{{ runtime_files_src }}", dest: "{{ runtime_files_dest }}", excludes: ["*.jar"] }
 
+import errno
 import fnmatch
 import os
-import shutil
 import tempfile
 
 from ansible.errors import AnsibleActionFail
@@ -71,33 +71,62 @@ class ActionModule(ActionBase):
         return sorted(found)
 
     @staticmethod
-    def _write_if_changed(dest, content, src, preserve_mode, check_mode):
-        """Write content into dest (atomically) only if it differs, returns whether the file changed"""
-        data = to_bytes(content, errors='surrogate_or_strict')
-        changed = True
-        if os.path.isfile(dest):
+    def _is_missing_file_error(error):
+        """Whether an OS error means that the file is gone, e.g., removed or replaced by another writer (ESTALE on NFS)"""
+        return isinstance(error, FileNotFoundError) or getattr(error, 'errno', None) == errno.ESTALE
+
+    @staticmethod
+    def _read_current(dest):
+        """Current content and permissions of dest, or (None, None) if it does not exist or it was removed/replaced while reading"""
+        try:
             with open(dest, 'rb') as f:
-                changed = f.read() != data
-        mode_changed = preserve_mode and (not os.path.exists(dest) or (os.stat(dest).st_mode & 0o7777) != (os.stat(src).st_mode & 0o7777))
+                return f.read(), os.fstat(f.fileno()).st_mode & 0o7777
+        except OSError as e:
+            if ActionModule._is_missing_file_error(e):
+                return None, None
+            raise
+
+    @staticmethod
+    def _atomic_write(dest, data, mode):
+        """Write data into dest through a temporary file in its directory, which gets its final permissions before replacing dest"""
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(dest), prefix='.render_templates.')
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(data)
+            os.chmod(tmp_path, mode)
+            os.replace(tmp_path, dest)
+        except Exception:
+            if os.path.exists(tmp_path): os.remove(tmp_path)
+            raise
+
+    @staticmethod
+    def _write_if_changed(dest, content, src, preserve_mode, check_mode):
+        """
+        Write content into dest only if it differs, returns whether the file changed
+        Safe against concurrent writers of the same file (e.g., other forks or other machines sharing the file system):
+          - The file is written atomically (temporary file + rename), and it never appears with other permissions than the final ones
+          - If the file is removed or replaced by another writer while checking it (e.g., ESTALE on NFS), it is just written again
+        """
+        data = to_bytes(content, errors='surrogate_or_strict')
+        current_data, current_mode = ActionModule._read_current(dest)
+        src_mode = (os.stat(src).st_mode & 0o7777) if preserve_mode else None
+        changed = current_data != data
+        mode_changed = preserve_mode and current_mode != src_mode
 
         if check_mode or not (changed or mode_changed):
             return changed or mode_changed
 
-        dest_dir = os.path.dirname(dest)
-        os.makedirs(dest_dir, exist_ok=True)
-        if changed:
-            fd, tmp_path = tempfile.mkstemp(dir=dest_dir, prefix='.render_templates.')
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if not changed:
+            ## Only the permissions differ
             try:
-                with os.fdopen(fd, 'wb') as f:
-                    f.write(data)
-                if not preserve_mode:
-                    os.chmod(tmp_path, 0o666 & ~ActionModule._get_umask())
-                os.replace(tmp_path, dest)
-            except Exception:
-                if os.path.exists(tmp_path): os.remove(tmp_path)
-                raise
-        if preserve_mode:
-            shutil.copymode(src, dest)
+                os.chmod(dest, src_mode)
+                return True
+            except OSError as e:
+                if not ActionModule._is_missing_file_error(e): raise
+                ## The file was removed meanwhile, so it is written again
+
+        ActionModule._atomic_write(dest, data, src_mode if preserve_mode else 0o666 & ~ActionModule._get_umask())
         return True
 
     @staticmethod
