@@ -47,6 +47,8 @@
       when: "container_engine == 'apptainer'"
       vars:
         - app_type: "{{ 'generic_app' if install_script is defined and install_script != '' else 'base' }}"
+        ## Image type of the app: 'base' (regular apps without install script) is resolved to the base image of the configured metrics feeder
+        - image_type: "{{ container_base_type if app_type == 'base' else app_type }}"
       block:
         ## Image creation (images are only rebuilt if their build inputs or their parent images changed)
         - name: Include container image creation tasks
@@ -54,9 +56,9 @@
           loop: "{{ reverse_image_dependencies }}"
           tags: create_app, setup_hdfs
           vars:
-            - reverse_image_dependencies: > # for example, if app_type=spark_app, the resulting list will be ['base', 'hadoop_app', 'spark_app'] to build the images in order
+            - reverse_image_dependencies: > # for example, if app_type=spark_app, the resulting list will be ['base_os', 'base_atop', 'hadoop_app', 'spark_app'] to build the images in order
                   {%- set build_list = [] -%}
-                  {%- set ns = namespace(current_app_type=app_type) -%}
+                  {%- set ns = namespace(current_app_type=image_type) -%}
                   {%- for _ in range(app_mapping | length) -%}
                     {%- if ns.current_app_type is not none -%}
                       {%- set _ = build_list.append(ns.current_app_type) -%}
@@ -70,8 +72,8 @@
           vars:
             - container_owner: root # 'root' or 'user'
               # note: root is required at the moment to start containers with cgroups support on cgroups v1 and with specific network on both cgroups versions
-            - image_file: "{{ app_mapping[app_type]['image'] }}"
-            - installed_app_directory: "{{ images_build_dir }}/{{ app_dir|basename if app_type == 'generic_app' else app_type }}" # installation path of app on server
+            - image_file: "{{ app_mapping[image_type]['image'] }}"
+            - installed_app_directory: "{{ images_build_dir }}/{{ app_dir|basename if image_type == 'generic_app' else image_type }}" # installation path of app on server
             # Other config
             - cgroups_file: "apptainer_containers_cgroup.toml"
             - containers_info_str: >

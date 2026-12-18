@@ -1,0 +1,16 @@
+Bootstrap: localimage
+From: {{ installed_app_directory }}/../{{ app_base_type }}/{{ app_base_image_file }}
+
+%files
+    "{{ installed_app_directory }}/lite_feeder.c" /opt/lite_feeder/lite_feeder.c
+    "{{ installed_app_directory }}/start.sh" /opt/lite_feeder/start.sh
+    "{{ installed_app_directory }}/start_tmux.sh" /opt/lite_feeder/start_tmux.sh
+
+%post
+    ## Base image with lite_feeder as metrics feeder ('base_lite', built on top of 'base_os'), no atop nor BDWatchdog
+    ## Used by regular apps when 'container_metrics_feeder' is 'lite' (Hadoop apps always use 'base_atop')
+    gcc -O2 -o /usr/local/bin/lite_feeder /opt/lite_feeder/lite_feeder.c
+
+%startscript
+    # Run metrics feeder as root
+    cd /opt/lite_feeder && bash start_tmux.sh

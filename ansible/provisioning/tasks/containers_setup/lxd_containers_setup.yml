@@ -89,6 +89,13 @@
         loop_var: file
         label: "{{ file.dest }}"
 
+    ## Parallel downloads helper, installed as /usr/local/bin/parallel_curl.sh (as in the Apptainer images)
+    - name: Copy parallel downloads script for LXC image build
+      copy:
+        src: "{{ parallel_curl_source_path }}"
+        dest: "{{ lxc_image_build_dir }}/parallel_curl.sh"
+        mode: "0755"
+
     - name: Copy LXC image definition script
       template:
         src: "{{ templates_dir }}/images/lxc_container.sh"
@@ -142,6 +149,9 @@
 
         - name: Copy BDWatchdog to builder container
           shell: "lxc file push -r -p {{ bdwatchdog_build_path }} {{ builder_container }}{{ lxc_bdwatchdog_path | dirname }}/"
+
+        - name: Copy parallel downloads script to builder container
+          shell: "lxc file push --mode 0755 {{ lxc_image_build_dir }}/parallel_curl.sh {{ builder_container }}/usr/local/bin/parallel_curl.sh"
 
         - name: Copy image definition script to builder container
           shell: "lxc file push {{ lxc_image_build_dir }}/lxc_container.sh {{ builder_container }}/tmp/lxc_container.sh"

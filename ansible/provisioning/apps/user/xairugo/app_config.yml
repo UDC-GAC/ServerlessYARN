@@ -1,3 +1,5 @@
+## NOTE: this app currently fails if 'lite' is selected as metrics feeder, as it lacks BDWatchdog
+
 ## Name or list of names in case you want to create several apps with the same configuration
 names: xairugo
 

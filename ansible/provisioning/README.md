@@ -20,9 +20,17 @@ This directory contains the main code of the repository, including Ansible autom
 
 ## Container images
 
-Apptainer images are built by `tasks/containers_setup/apptainer_container_image_setup.yml` (imported from `playbooks/start_containers_playbook.yml`). Images are defined in `app_mapping` (see `vars/container_images.yml`), where `image_dependency` sets the parent image an image is built upon (e.g., `base` -> `hadoop_app` -> `spark_app`).
+Apptainer images are built by `tasks/containers_setup/apptainer_container_image_setup.yml` (imported from `playbooks/start_containers_playbook.yml`). Images are defined in `app_mapping` (see `vars/container_images.yml`), where `image_dependency` sets the parent image an image is built upon (e.g., `base_os` -> `base_atop` -> `hadoop_app` -> `spark_app`).
 
-Container images (both the Apptainer base image and the LXC image) include a minimal copy of BDWatchdog in `/opt/BDWatchdog`, with only the components used inside containers: `MetricsFeeder/`, `TimestampsSnitch/` and `set_pythonpath.sh` (`bdwatchdog_image_components` in `vars/container_images.yml`), plus the generated `services_config.yml` and `README.md`, and `parallel_curl.sh` (moved from `deployment/metrics/` to the root of the copy). Changes in other BDWatchdog files do not trigger image rebuilds.
+Base images are split by the metrics feeder run inside containers (`container_metrics_feeder`):
+
+- `base_os`: common OS image (packages, user, environment), without metrics feeder. It includes BDWatchdog's parallel downloads helper as `/usr/local/bin/parallel_curl.sh`, available to all images (e.g., for app install scripts).
+- `base_atop`: `base_os` + atop and BDWatchdog's MetricsFeeder.
+- `base_lite`: `base_os` + lite_feeder (`services/lite_feeder`), without atop nor BDWatchdog.
+
+Regular apps (the `base` app type and `generic_app`) are built upon the base image of the configured feeder (`container_base_type`), while Hadoop apps are always built upon `base_atop`, as they need the Java process names translation of MetricsFeeder. Both feeder images are kept in separate directories, so switching the feeder does not rebuild `base_os` nor an already built feeder image.
+
+The `base_atop` image and the LXC image include a minimal copy of BDWatchdog in `/opt/BDWatchdog`, with only the components used inside containers: `MetricsFeeder/`, `TimestampsSnitch/` and `set_pythonpath.sh` (`bdwatchdog_image_components` in `vars/container_images.yml`), plus the generated `services_config.yml` and `README.md`. Changes in other BDWatchdog files do not trigger image rebuilds.
 
 Each image is only rebuilt when its build inputs change. These inputs are tracked by the `image_fingerprint` module (`plugins/modules/image_fingerprint.py`) and include:
 

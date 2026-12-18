@@ -16,5 +16,5 @@ cgroups_version: v1
 sampling_frequency: 5
 
 ## Metrics feeder run inside the containers: "atop" (atop from BDWatchdog MetricsFeeder) or "lite" (services/lite_feeder)
-## Hadoop/Spark apps keep atop, as they need the Java process name translation
+## Hadoop/Spark apps keep atop, as they need the Java process name translation (their images are always built upon the 'base_atop' image)
 container_metrics_feeder: atop

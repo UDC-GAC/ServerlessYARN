@@ -1,0 +1,17 @@
+Bootstrap: localimage
+From: {{ installed_app_directory }}/../{{ app_base_type }}/{{ app_base_image_file }}
+
+%files
+    "{{ bdwatchdog_image_source_path }}" /opt/BDWatchdog
+
+%post
+    ## Base image with atop + BDWatchdog MetricsFeeder as metrics feeder ('base_atop', built on top of 'base_os')
+    ## Used by regular apps when 'container_metrics_feeder' is 'atop', and always by Hadoop apps (they need the Java process names translation)
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -y update
+
+    {{ lookup('template', templates_dir ~ '/services/bdwatchdog/atop_metrics_feeder.j2') | indent(4) }}
+
+%startscript
+    # Run metrics feeder as root
+    cd /opt/BDWatchdog/MetricsFeeder && bash scripts/run_atop_stream_tmux.sh

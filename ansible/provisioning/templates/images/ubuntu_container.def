@@ -2,13 +2,7 @@ Bootstrap: docker
 From: ubuntu:20.04
 
 %files
-    {% if container_metrics_feeder == 'lite' -%}
-    "{{ installed_app_directory }}/lite_feeder.c" /opt/lite_feeder/lite_feeder.c
-    "{{ installed_app_directory }}/start.sh" /opt/lite_feeder/start.sh
-    "{{ installed_app_directory }}/start_tmux.sh" /opt/lite_feeder/start_tmux.sh
-    {% else -%}
-    "{{ bdwatchdog_image_source_path }}" /opt/BDWatchdog
-    {% endif %}
+    "{{ installed_app_directory }}/parallel_curl.sh" /usr/local/bin/parallel_curl.sh
 
 %environment
     export PLATFORM_SERVER_IP={{ server_ip }}
@@ -18,6 +12,8 @@ From: ubuntu:20.04
     export MONGODB_PORT={{ eve_server_port | default(8000) }}
 
 %post
+    ## Common OS image ('base_os'): the metrics feeder is added by its children images ('base_atop' and 'base_lite', see vars/container_images.yml)
+    ## /usr/local/bin/parallel_curl.sh (parallel downloads helper from BDWatchdog) is available to all images, e.g., for app install scripts
     export DEBIAN_FRONTEND=noninteractive
 
     ## Install apt dependencies
@@ -39,14 +35,6 @@ From: ubuntu:20.04
     # Other utilities
     apt-get -y install nano
 
-    {% if container_metrics_feeder == 'lite' -%}
-    # Build lite_feeder (no atop nor BDWatchdog in the image)
-    gcc -O2 -o /usr/local/bin/lite_feeder /opt/lite_feeder/lite_feeder.c
-    {% else -%}
-    {{ lookup('template', templates_dir ~ '/services/bdwatchdog/atop_metrics_feeder.j2') | indent(4) }}
-
-    {% endif %}
-
     # Setup regular user and group (same as host to avoid file ownership conflicts)
     USERID={{ user_info.user_id }}
     GROUPID={{ user_info.user_gid }}
@@ -63,12 +51,3 @@ From: ubuntu:20.04
     if ! id -u "$USERNAME" >/dev/null 2>&1; then
         useradd -d "$USERHOME" -s /bin/bash -u "$USERID" -g "$GROUPID" "$USERNAME"
     fi
-
-%startscript
-
-    # Run metrics feeder as root
-    {% if container_metrics_feeder == 'lite' -%}
-    cd /opt/lite_feeder && bash start_tmux.sh
-    {% else -%}
-    cd /opt/BDWatchdog/MetricsFeeder && bash scripts/run_atop_stream_tmux.sh
-    {% endif %}

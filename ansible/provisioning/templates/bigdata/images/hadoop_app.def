@@ -2,10 +2,6 @@ Bootstrap: localimage
 From: {{ installed_app_directory }}/../{{ app_base_type }}/{{ app_base_image_file }}
 
 %files
-    {% if container_metrics_feeder == 'lite' -%}
-    # The base image has lite_feeder instead of atop: Hadoop keeps atop + MetricsFeeder (Java process names translation)
-    "{{ bdwatchdog_image_source_path }}" /opt/BDWatchdog
-    {% endif -%}
     {{ installed_app_directory }}/hadoop_files /opt/hadoop_files
     {{ installed_app_directory }}/setup.sh /opt/setup.sh
     {{ installed_app_directory }}/java_snitch.sh /opt/java_snitch.sh
@@ -19,11 +15,6 @@ From: {{ installed_app_directory }}/../{{ app_base_type }}/{{ app_base_image_fil
     export DEBIAN_FRONTEND=noninteractive
     apt-get -y update
     apt-get install -y curl wget gettext-base
-    {% if container_metrics_feeder == 'lite' -%}
-    # If base image dis not install atop, hadoop image installs it
-    {{ lookup('template', templates_dir ~ '/services/bdwatchdog/atop_metrics_feeder.j2') | indent(4) }}
-
-    {% endif %}
 
     ##################################### SSH ###############################################
     apt-get install -y openssh-client openssh-server
@@ -46,8 +37,8 @@ From: {{ installed_app_directory }}/../{{ app_base_type }}/{{ app_base_image_fil
     ### Take advantage of the local data server to speed up the download
     wget -O $hadoop_download_file "http://${DATA_SERVER_IP}:${DATA_SERVER_PORT}/$hadoop_download_file"
     {%- else -%}
-    ### Take advantage of the parallel script included in BDWatchdog to speed up the download
-    parallel_script_path=/opt/BDWatchdog/parallel_curl.sh
+    ### Take advantage of the parallel downloads script (from BDWatchdog) to speed up the download
+    parallel_script_path=/usr/local/bin/parallel_curl.sh
     number_of_chunks=$(( $(nproc) * 2 ))
     hadoop_download_dir=https://archive.apache.org/dist/hadoop/core/hadoop-{{ hadoop_version }}
     bash $parallel_script_path $hadoop_download_dir/$hadoop_download_file $hadoop_download_file "${number_of_chunks}"

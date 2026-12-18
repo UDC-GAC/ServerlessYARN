@@ -16,7 +16,7 @@
             --hostname {{ container_name }} \
             {{ image_path }} {{ container_name }}"
           vars:
-            image_path: "{{ images_dist_dir }}/ubuntu_container.sif"
+            image_path: docker://ubuntu:20.04
 
         - name: Drop caches
           shell: "sudo {{ singularity_command_alias }} exec instance://{{ container_name }} bash -c 'echo 1 > /proc/sys/vm/drop_caches'"

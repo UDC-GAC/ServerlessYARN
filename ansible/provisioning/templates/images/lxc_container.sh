@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-## LXC base image definition (LXC counterpart of 'ubuntu_container.def')
+## LXC base image definition (LXC counterpart of the Apptainer 'base_os' + 'base_atop' images, i.e., 'ubuntu_container.def' + 'atop_feeder.def')
+## parallel_curl.sh is pushed to /usr/local/bin before running it
 ## This script is templated by Ansible and run as root inside a temporary builder container launched from '{{ lxc_base_image }}'
 ## Before running it, BDWatchdog source is pushed to {{ lxc_bdwatchdog_path }}
 ## The resulting container is then published as the '{{ lxc_image_alias }}' image (see tasks/containers_setup/lxd_containers_setup.yml)

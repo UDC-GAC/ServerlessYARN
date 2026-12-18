@@ -74,13 +74,13 @@ lite_feeder -i 1 -H 10.0.0.1 -P 4242 -g PRC,PRM,CPU # Send to a custom OpenTSDB 
 
 In ServerlessYARN, it is enabled with `container_metrics_feeder: lite` in the configuration (images must be rebuilt):
 
-* the base image (`templates/images/ubuntu_container.def`) only gets `lite_feeder.c`, compiles it and starts it from
-  `%startscript` (tmux session `LITE_FEEDER`, OpenTSDB address given with `-H`/`-P`); neither atop, its build
-  dependencies nor BDWatchdog are copied or installed; per-process disk metrics (PRD) are only sent if
-  `disk_capabilities` or `disk_scaling` are enabled; CPU wait (PRW) is always sent;
-* Hadoop/Spark applications keep atop + BDWatchdog MetricsFeeder, as they translate Java process names: with
-  `lite`, `hadoop_app.def` copies BDWatchdog and installs them itself (`templates/services/bdwatchdog/atop_metrics_feeder.j2`, also
-  used by the base image with `atop`).
+* regular apps are built upon the `base_lite` image (`templates/images/lite_feeder.def`, on top of the common
+  `base_os` image), which only gets `lite_feeder.c`, compiles it and starts it from `%startscript` (tmux session
+  `LITE_FEEDER`, OpenTSDB address given with `-H`/`-P`); neither atop, its build dependencies nor BDWatchdog are
+  copied or installed; per-process disk metrics (PRD) are only sent if `disk_capabilities` or `disk_scaling` are
+  enabled; CPU wait (PRW) is always sent;
+* Hadoop/Spark applications keep atop + BDWatchdog MetricsFeeder, as they translate Java process names: their images
+  are always built upon the `base_atop` image (`templates/images/atop_feeder.def`), regardless of this setting.
 
 ## Overhead compared with atop
 On a node with 573 processes and 1s interval (without OpenTSDB):

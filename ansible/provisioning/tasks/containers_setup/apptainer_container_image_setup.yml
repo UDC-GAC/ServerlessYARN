@@ -45,12 +45,20 @@
     ##   --omit-dir-times avoids reporting directories as changed after the templating tasks write into them
     ##   --itemize-changes lists the changes, so the task only reports 'changed' when something was actually copied or deleted
 
-    ## Copy BDWatchdog source (only imported by the base image)
+    ## Copy the parallel downloads helper (imported by the common OS image, so it is available to all images)
+    - name: Copy parallel downloads script for image build ({{ item }})
+      when: item == 'base_os'
+      copy:
+        src: "{{ parallel_curl_source_path }}"
+        dest: "{{ installed_app_directory }}/parallel_curl.sh"
+        mode: "0755"
+
+    ## Copy BDWatchdog source (only imported by the 'base_atop' image)
     ## Only a minimal copy is made, with the components used inside containers (see 'bdwatchdog_image_components' in vars/container_images.yml),
     ## so changes in other BDWatchdog files do not trigger image rebuilds
     ## A dedicated directory is used so other playbooks syncing BDWatchdog do not modify the image build inputs
     - name: Copy BDWatchdog source files for image build ({{ item }})
-      when: (item == 'base' and container_metrics_feeder != 'lite') or (item == 'hadoop_app' and container_metrics_feeder == 'lite')
+      when: item == 'base_atop'
       block:
         ## Generated files (written below) are neither copied nor deleted; files not in the minimal copy are deleted (--delete-excluded)
         - name: Copy BDWatchdog source
@@ -83,9 +91,9 @@
             loop_var: file
             label: "{{ file.dest }}"
 
-    ## Copy lite_feeder
+    ## Copy lite_feeder (only imported by the 'base_lite' image)
     - name: Copy lite_feeder source files for image build ({{ item }})
-      when: item == 'base' and container_metrics_feeder == 'lite'
+      when: item == 'base_lite'
       block:
         - name: Copy lite_feeder source to the base image directory (compiled in the image)
           copy:
