@@ -456,8 +456,13 @@ def getContainerAssignationForApp(assignation_policy, allow_oversubscription, ho
         assign_best_effort(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, disk_strategy)
     elif assignation_policy == "Data-locality":
         assign_data_locality(hosts, containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key, locality_scores or {}, disk_strategy)
+    elif all(name in {h['name'] for h in hosts} for name in assignation_policy.split(",")):
+        # TODO: Add separate option to custom hosts, independently of the assignation policy
+        # Comma-separated list of hosts: containers are placed round-robin on these hosts, in the given order
+        hosts_by_name = {h['name']: h for h in hosts}
+        assign_cyclic([hosts_by_name[name] for name in assignation_policy.split(",")], containers_to_allocate, container_resources, assignation, disk_assignation, check_disks, check_energy, limit_key)
     else:
-        error = f"Assignation policy {assignation_policy} not supported. Try one of [Fill-up, Cyclic, Best-effort, Data-locality]"
+        error = f"Assignation policy {assignation_policy} not supported. Try one of [Fill-up, Cyclic, Best-effort, Data-locality] or a comma-separated list of hosts"
         return new_containers, disk_assignation, error
 
     # Check all containers have been allocated

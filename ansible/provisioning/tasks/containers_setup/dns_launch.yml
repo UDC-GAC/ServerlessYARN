@@ -52,7 +52,8 @@
         create: true
         line: "{{ item }}"
       loop:
-        - "{{ server_ip }} opentsdb data_server"
+        - "{{ server_ip }} data_server"
+        - "{{ server_ip if deploy_local_opentsdb else opentsdb_url }} opentsdb"
 
 - name: Stop DNS
   tags: never, stop_dns

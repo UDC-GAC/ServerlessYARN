@@ -108,7 +108,32 @@ services:
     ACTIVE: false
     DEBUG: true
 
+  #% if scaling_service | default('scaler') == 'energy_manager'
+  # EnergyManager
+  energy_manager:
+    POLLING_FREQUENCY: ${ sampling_frequency }  # One sample per sampling period of the meters
+    MIN_ENERGY_POINTS: 1
+    MIN_CPU_POINTS: 1
+    METER_LAG: 0
+    REACTION_TIME: ${ 5 * sampling_frequency }  # The power error and its events cover the last 5 samples
+    ALLOWED_ERROR: 0.05                         # Power within the budget +-ALLOWED_ERROR/2 is not scaled
+    CONTROLLER: "${ 'model-boosted' if power_modelling else 'ppe-proportional' }"
+    EV_RATIO: 10
+    BUDGET_POLICY: direct
+    POWER_ERROR: ewma-k
+    EVENTS_SYSTEM: dynamic
+    SCALE_UP_CHECK: "${ 'pressure' if container_metrics_feeder | default('atop') == 'lite' else 'boundary' }"
+    PRESSURE_THRESHOLD: 0.05
+    POWER_MODEL: ${ guardian_default_model }
+    POWER_MODEL_ROUTING: true
+    MODEL_RELIABILITY: low
+    CPU_LAYOUT: scaler
+    ACTIVE: false
+    DEBUG: true
+  #% endif
+
   #% if power_modelling and online_learning
+  # WattTrainer retrains the power models online
   watt_trainer:
     ACTIVE: false
     DEBUG: true

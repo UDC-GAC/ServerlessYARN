@@ -228,6 +228,12 @@ def manage_scaling_services(enable, services=None, skip_ansible=True, wait=True)
     them later (it raises an exception if any of them failed), so other work can be done meanwhile
     The Ansible playbook can only manage all the services at once, so local scripts are always used if specific services are given
     """
+
+    # When the EnergyManager is running none of Scaler, Guardian, Rebalancer or EnergyController run
+    # EnergyManager is paused by the Orchestrator when a host is being modified
+    if settings.PLATFORM_CONFIG.get("scaling_service", "scaler") == "energy_manager":
+        return
+
     if services is None and not skip_ansible:
         def wait_for_services(): run_playbooks.manage_scaling_services(enable=enable)
     else:

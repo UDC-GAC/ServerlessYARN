@@ -50,7 +50,7 @@
     ## so changes in other BDWatchdog files do not trigger image rebuilds
     ## A dedicated directory is used so other playbooks syncing BDWatchdog do not modify the image build inputs
     - name: Copy BDWatchdog source files for image build ({{ item }})
-      when: item == 'base'
+      when: (item == 'base' and container_metrics_feeder != 'lite') or (item == 'hadoop_app' and container_metrics_feeder == 'lite')
       block:
         ## Generated files (written below) are neither copied nor deleted; files not in the minimal copy are deleted (--delete-excluded)
         - name: Copy BDWatchdog source
@@ -82,6 +82,25 @@
           loop_control:
             loop_var: file
             label: "{{ file.dest }}"
+
+    ## Copy lite_feeder
+    - name: Copy lite_feeder source files for image build ({{ item }})
+      when: item == 'base' and container_metrics_feeder == 'lite'
+      block:
+        - name: Copy lite_feeder source to the base image directory (compiled in the image)
+          copy:
+            src: "{{ services_dir }}/lite_feeder/lite_feeder.c"
+            dest: "{{ installed_app_directory }}/lite_feeder.c"
+
+        - name: Template lite_feeder scripts to the base image directory
+          template:
+            src: "{{ services_dir }}/lite_feeder/{{ file }}"
+            dest: "{{ installed_app_directory }}/{{ file }}"
+          with_items:
+            - start.sh
+            - start_tmux.sh
+          loop_control:
+            loop_var: file
 
     ## Copy other files
     # Install script
